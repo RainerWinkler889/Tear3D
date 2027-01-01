@@ -1435,6 +1435,8 @@ const HybridPartNode: React.FC<{
           outlineColor={outlineColor}
           isGhost={isGhost}
           effectiveOpacity={effectiveOpacity}
+          isActive={isActive}
+          activeStep={activeStep}
         />
       );
     }

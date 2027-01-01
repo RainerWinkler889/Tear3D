@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 
-const DEFAULT_LOCAL_LLM_CMD: &str = "([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 16384 -fa on --jinja --no-reasoning-preserve";
+const DEFAULT_LOCAL_LLM_CMD: &str = "([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 8192 -np 1 -fa on --jinja --reasoning-effort none --no-reasoning-preserve";
 
 struct DbState {
     conn: Mutex<Connection>,

@@ -17,6 +17,33 @@ export type DeviceArchetype =
   | 'console'
   | 'generic_electronics';
 
+export type ScrewZone =
+  | 'back_edge'
+  | 'front_edge'
+  | 'left_edge'
+  | 'right_edge'
+  | 'center_board'
+  | 'battery_connector'
+  | 'trackpad_bracket'
+  | 'corners';
+
+export type StepActionType =
+  | 'unscrew'
+  | 'pry_clips'
+  | 'unplug_cable'
+  | 'remove_bracket'
+  | 'peel_adhesive'
+  | 'lift_part'
+  | 'flip_device'
+  | 'info_only';
+
+export interface ScrewGroupSpec {
+  count: number;
+  lengthMm?: number;
+  driver?: string;
+  zone?: ScrewZone;
+}
+
 export interface ArchetypeBuildOptions {
   chassisColor?: string;
   aspectRatio?: number;
@@ -221,7 +248,7 @@ export function buildArchetypeParts(
         kind: 'battery',
         layer: 3,
         removedAtStep: 99,
-        liftVector: [0, 1.6, 0.2],
+        liftVector: [0, 2.8, 0.4],
         position: [0, 0.34, d * 0.16],
         explodedOffset: [0, 2.25, 0.3],
         size: [w * 0.72, 0.36, d * 0.5],
@@ -273,22 +300,78 @@ export function buildArchetypeParts(
       },
       {
         id: 'arch_laptop_ribbon_bat',
-        name: isDe ? 'Akku-BMU- & Trackpad-Flachbandkabel' : 'Battery BMU & Trackpad Flex Cable',
+        name: isDe ? 'Akku-Datenkabel (BMU-Flex)' : 'Battery BMU Data Flex Cable',
         kind: 'zif',
         layer: 4,
         removedAtStep: 99,
         liftVector: [0, 0.9, 0],
-        position: [0, 0.52, -d * 0.06],
-        explodedOffset: [0, 2.0, 0],
-        size: [1.8, 0.08, 0.85],
+        position: [-0.95, 0.52, -d * 0.06],
+        explodedOffset: [-0.2, 2.0, 0],
+        size: [1.55, 0.08, 0.72],
         color: '#d97706',
         latchSide: 'flip-up',
         ribbonEntryDir: 'bottom',
         fragile: true,
         description: isDe
-          ? 'Zentraler Akku-Datenstecker (BMU) & Trackpad-ZIF-Kabel zwischen Akku und Logic Board.'
-          : 'Central Battery Management Unit (BMU) & Trackpad ZIF flex connector.',
-        schematicNote: 'archetype:laptop:ribbon',
+          ? 'Schmales Akku-Datenkabel (BMU) zwischen Akkuplatine und Logic Board mit ZIF-Sicherungsbügel.'
+          : 'Narrow Battery Management Unit (BMU) data flex cable with flip-up ZIF latch.',
+        schematicNote: 'archetype:laptop:ribbon_bat',
+      },
+      {
+        id: 'arch_laptop_battery_bracket',
+        name: isDe ? 'Akkustecker & Akkuplatine (BMU-Abdeckung)' : 'Battery Power Connector & BMU Board',
+        kind: 'module',
+        layer: 4,
+        removedAtStep: 99,
+        liftVector: [0, 1.05, 0],
+        position: [0.35, 0.5, -d * 0.05],
+        explodedOffset: [0.1, 2.15, 0],
+        size: [1.95, 0.16, 1.05],
+        color: '#1f2937',
+        metalness: 0.62,
+        roughness: 0.3,
+        fragile: true,
+        description: isDe
+          ? 'Zentraler Akkustecker mit Breitkopfschraube und kleiner BMU-Akkuplatine zwischen Akku und Logic Board.'
+          : 'Central battery power connector with wide-head screw and BMU daughterboard.',
+        schematicNote: 'archetype:laptop:battery_bracket',
+      },
+      {
+        id: 'arch_laptop_trackpad_flex',
+        name: isDe ? 'Trackpad-Flachbandkabel' : 'Trackpad Press-Fit Flex Cable',
+        kind: 'zif',
+        layer: 4,
+        removedAtStep: 99,
+        liftVector: [0, 0.88, 0.1],
+        position: [1.75, 0.51, d * 0.03],
+        explodedOffset: [0.3, 1.95, 0.15],
+        size: [1.35, 0.07, 1.25],
+        color: '#b45309',
+        latchSide: 'press-fit',
+        ribbonEntryDir: 'bottom',
+        fragile: true,
+        description: isDe
+          ? 'Trackpad-Flachbandkabel mit Druckstecker (Press-fit) am Logic Board.'
+          : 'Trackpad flex cable with press-fit board connector.',
+        schematicNote: 'archetype:laptop:trackpad_flex',
+      },
+      {
+        id: 'arch_laptop_trackpad_bracket',
+        name: isDe ? 'Halterung des Trackpadkabels (Metallbügel)' : 'Trackpad Cable Retainer Bracket',
+        kind: 'module',
+        layer: 4,
+        removedAtStep: 99,
+        liftVector: [0, 1.15, 0],
+        position: [1.75, 0.58, -d * 0.03],
+        explodedOffset: [0.35, 2.35, 0],
+        size: [1.55, 0.12, 0.68],
+        color: '#94a3b8',
+        metalness: 0.86,
+        roughness: 0.24,
+        description: isDe
+          ? 'Kleiner Metallbügel über dem Trackpadkabel-Stecker, gesichert mit zwei Torx-T3-Schrauben.'
+          : 'Small machined steel retainer cowling over the trackpad flex connector secured by two T3 screws.',
+        schematicNote: 'archetype:laptop:trackpad_bracket',
       },
       {
         id: 'arch_laptop_bottom_plate',
@@ -296,7 +379,7 @@ export function buildArchetypeParts(
         kind: 'shell',
         layer: 5,
         removedAtStep: 99,
-        liftVector: [0, 2.0, 0.35],
+        liftVector: [0, 3.2, 0.5],
         position: [0, 0.82, 0],
         explodedOffset: [0, 4.4, 0],
         size: [w * 0.99, 0.2, d * 0.99],
@@ -885,119 +968,99 @@ export function getArchetypePartIds(archetype: DeviceArchetype): string[] {
   return buildArchetypeParts(archetype).map((p) => p.id);
 }
 
-interface ScrewZoneSpec {
-  positions: [number, number][];
+/**
+ * Resolves either a canonical part name (from the Global-Timeline LLM, e.g. "bottom_case",
+ * "battery_connector_bracket", "trackpad_bracket", "battery", "logic_board", "fans", "trackpad", "display_lid")
+ * or an explicit archetype part ID onto an actual part ID in `parts`.
+ */
+export function resolveArchetypePartId(
+  parts: RepairPart[],
+  canonicalOrId: string | null | undefined
+): string | null {
+  if (!canonicalOrId) return null;
+  const raw = canonicalOrId.trim().toLowerCase();
+  if (!raw) return null;
+  const exact = parts.find((p) => p.id.toLowerCase() === raw);
+  if (exact) return exact.id;
+
+  const findBy = (pred: (p: RepairPart) => boolean) => parts.find(pred)?.id ?? null;
+
+  switch (raw) {
+    case 'bottom_case':
+    case 'back_cover':
+    case 'rear_cover':
+    case 'cover':
+      return (
+        findBy((p) => p.id.includes('bottom_plate') || p.id.includes('back_glass') || p.id.includes('back_shell') || p.id.includes('cover')) ||
+        findBy((p) => p.kind === 'shell' && (p.layer ?? 0) >= 4)
+      );
+    case 'battery_connector_bracket':
+    case 'battery_connector':
+    case 'battery_board':
+    case 'bmu':
+      return (
+        findBy((p) => p.id.includes('battery_bracket')) ||
+        findBy((p) => p.id.includes('ribbon'))
+      );
+    case 'battery_flex':
+    case 'battery_cable':
+      return findBy((p) => p.id.includes('ribbon_bat')) || findBy((p) => p.id.includes('ribbon'));
+    case 'trackpad_bracket':
+    case 'cable_bracket':
+      return (
+        findBy((p) => p.id.includes('trackpad_bracket')) ||
+        findBy((p) => p.id.includes('ribbon'))
+      );
+    case 'trackpad_flex':
+    case 'trackpad_cable':
+      return (
+        findBy((p) => p.id.includes('trackpad_flex')) ||
+        findBy((p) => p.id.includes('ribbon'))
+      );
+    case 'battery':
+      return findBy((p) => p.kind === 'battery' || p.id.includes('battery'));
+    case 'logic_board':
+    case 'motherboard':
+    case 'mainboard':
+    case 'pcb':
+      return findBy((p) => p.kind === 'pcb' || p.id.includes('pcb'));
+    case 'fans':
+    case 'fan':
+    case 'cooling':
+      return findBy((p) => p.id.includes('fan') || p.id.includes('cooling'));
+    case 'trackpad':
+    case 'touchpad':
+      return findBy((p) => p.id.includes('trackpad') && p.kind !== 'zif' && !p.id.includes('bracket'));
+    case 'speakers':
+    case 'speaker':
+      return findBy((p) => p.id.includes('speaker') || p.id.includes('bottom_mod') || p.id.includes('rumble'));
+    case 'display_lid':
+    case 'display':
+    case 'screen':
+      return findBy((p) => p.kind === 'lcd' || p.id.includes('lid') || p.id.includes('display'));
+    default:
+      return findBy((p) => p.id.toLowerCase().includes(raw));
+  }
 }
 
 /**
- * Generates clean, edge-aligned perimeter or zone screw positions (NEVER clumped in center!).
+ * Strips iFixit wiki markup (`[product|ID|Label]`, `[link|URL|Label]`, `[guide|ID|Label]`)
+ * so parser regexes see clean human text without IDs like `IF145-491`.
  */
-function distributeScrewsInZone(
-  text: string,
-  count: number,
-  dims: ArchetypeDims
-): ScrewZoneSpec {
-  const lower = text.toLowerCase();
-  const hw = dims.width * 0.45;
-  const hd = dims.depth * 0.45;
-  const pts: [number, number][] = [];
-
-  const hasBack = /(hintere\s*kante|rückkante|back\s*edge|rear\s*edge|scharnier|hinge|oben\b|top\s*edge)/.test(lower);
-  const hasFront = /(vordere\s*kante|vorderkante|front\s*edge|unten\b|bottom\s*edge|trackpad)/.test(lower);
-  const hasLeft = /(\blinks\b|linke\s*seite|left\s*edge|left\s*side)/.test(lower);
-  const hasRight = /(\brechts\b|rechte\s*seite|right\s*edge|right\s*side)/.test(lower);
-  const hasFan = /(lüfter|fan|kühler|heatsink)/.test(lower);
-  const hasBattery = /(akku|battery|batterie)/.test(lower) && !/(bodenplatte|bottom\s*case|gehäuseboden|cover|deckel)/.test(lower);
-
-  const linspace = (a: number, b: number, n: number): number[] => {
-    if (n <= 1) return [(a + b) * 0.5];
-    return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
-  };
-
-  if (hasBack && !hasFront) {
-    const xs = linspace(-hw * 0.86, hw * 0.86, count);
-    xs.forEach((x) => pts.push([Number(x.toFixed(2)), Number((-hd).toFixed(2))]));
-    return { positions: pts };
-  }
-
-  if (hasFront && !hasBack) {
-    const xs = linspace(-hw * 0.86, hw * 0.86, count);
-    xs.forEach((x) => pts.push([Number(x.toFixed(2)), Number(hd.toFixed(2))]));
-    return { positions: pts };
-  }
-
-  if (hasLeft && !hasRight) {
-    const zs = linspace(-hd * 0.82, hd * 0.82, count);
-    zs.forEach((z) => pts.push([Number((-hw).toFixed(2)), Number(z.toFixed(2))]));
-    return { positions: pts };
-  }
-
-  if (hasRight && !hasLeft) {
-    const zs = linspace(-hd * 0.82, hd * 0.82, count);
-    zs.forEach((z) => pts.push([Number(hw.toFixed(2)), Number(z.toFixed(2))]));
-    return { positions: pts };
-  }
-
-  if (hasFan) {
-    const basePts: [number, number][] = [
-      [-hw * 0.62, -hd * 0.72],
-      [-hw * 0.42, -hd * 0.35],
-      [-hw * 0.72, -hd * 0.35],
-      [hw * 0.62, -hd * 0.72],
-      [hw * 0.42, -hd * 0.35],
-      [hw * 0.72, -hd * 0.35],
-    ];
-    for (let i = 0; i < count; i++) {
-      pts.push(basePts[i % basePts.length].map((n) => Number(n.toFixed(2))) as [number, number]);
-    }
-    return { positions: pts };
-  }
-
-  if (hasBattery) {
-    const bx = hw * 0.72;
-    const bzTop = hd * 0.04;
-    const bzBot = hd * 0.72;
-    const ring: [number, number][] = [
-      [-bx, bzTop],
-      [bx, bzTop],
-      [-bx, bzBot],
-      [bx, bzBot],
-      [0, bzTop],
-      [0, bzBot],
-    ];
-    for (let i = 0; i < count; i++) {
-      pts.push(ring[i % ring.length].map((n) => Number(n.toFixed(2))) as [number, number]);
-    }
-    return { positions: pts };
-  }
-
-  // Default: crisp rectangular perimeter distribution (corners first, then evenly along rear/front/side edges)
-  if (count === 1) {
-    pts.push([0, Number((-hd * 0.88).toFixed(2))]);
-  } else if (count === 2) {
-    pts.push([Number((-hw * 0.78).toFixed(2)), Number((-hd).toFixed(2))]);
-    pts.push([Number((hw * 0.78).toFixed(2)), Number((-hd).toFixed(2))]);
-  } else if (count === 4) {
-    pts.push([-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd]);
-  } else {
-    // Distribute cleanly around rear & front edges (e.g., 8 MacBook Pro bottom-case Pentalobe screws: 4 rear + 4 front!)
-    const rearCount = Math.ceil(count / 2);
-    const frontCount = count - rearCount;
-    linspace(-hw * 0.92, hw * 0.92, rearCount).forEach((x) =>
-      pts.push([Number(x.toFixed(2)), Number((-hd).toFixed(2))])
-    );
-    linspace(-hw * 0.92, hw * 0.92, frontCount).forEach((x) =>
-      pts.push([Number(x.toFixed(2)), Number(hd.toFixed(2))])
-    );
-  }
-  return {
-    positions: pts.map(([x, z]) => [Number(x.toFixed(2)), Number(z.toFixed(2))]),
-  };
+export function stripGuideMarkup(text: string): string {
+  return (text || '')
+    .replace(/\[(?:product|link|guide)\|[^|\]]+\|([^|\]]+)(?:\|[^\]]+)?\]/gi, '$1')
+    .replace(/\[https?:\/\/[^|\]]+\|(?:new_window=true\|)?([^\]]+)\]/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1,
+  single: 1,
   two: 2,
+  both: 2,
+  pair: 2,
   three: 3,
   four: 4,
   five: 5,
@@ -1008,12 +1071,17 @@ const NUMBER_WORDS: Record<string, number> = {
   ten: 10,
   eleven: 11,
   twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
   ein: 1,
   eine: 1,
   einen: 1,
+  einer: 1,
+  einzelne: 1,
+  einzelnen: 1,
   zwei: 2,
-  beiden: 2,
   beide: 2,
+  beiden: 2,
   drei: 3,
   vier: 4,
   fünf: 5,
@@ -1026,132 +1094,820 @@ const NUMBER_WORDS: Record<string, number> = {
   elf: 11,
   zwölf: 12,
   zwoelf: 12,
+  dreizehn: 13,
+  vierzehn: 14,
 };
 
+function parseCountToken(raw: string): number | null {
+  const token = raw.trim().toLowerCase().replace(/x$/i, '');
+  if (token in NUMBER_WORDS) return NUMBER_WORDS[token];
+  if (/^\d+$/.test(token)) {
+    const n = parseInt(token, 10);
+    if (n >= 1 && n <= 20) return n;
+  }
+  return null;
+}
+
+function detectDriverFromText(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\bp5\b|pentalobe\s*p?5/i.test(lower)) return 'Pentalobe P5';
+  if (/\bp2\b|pentalobe\s*p?2/i.test(lower)) return 'Pentalobe P2';
+  if (/pentalobe/i.test(lower)) return 'Pentalobe';
+  if (/\bt3\b|torx\s*t?3\b/i.test(lower)) return 'Torx T3';
+  if (/\bt4\b|torx\s*t?4\b/i.test(lower)) return 'Torx T4';
+  if (/\bt5\b|torx\s*t?5\b/i.test(lower)) return 'Torx T5';
+  if (/\bt6\b|torx\s*t?6\b/i.test(lower)) return 'Torx T6';
+  if (/\bt8\b|torx\s*t?8\b/i.test(lower)) return 'Torx T8';
+  if (/torx/i.test(lower)) return 'Torx';
+  if (/y000|tri-?point/i.test(lower)) return 'Tri-Point Y000';
+  if (/ph000|#000/i.test(lower)) return 'Phillips #000';
+  if (/ph00|#00/i.test(lower)) return 'Phillips #00';
+  return 'Phillips #00';
+}
+
+function isReassemblyOrInfoLine(line: string): boolean {
+  const lower = line.toLowerCase();
+  return (
+    /^(um\s+.*wieder\s+einzubauen|zum\s+wiedereinbau|beim\s+zusammenbau|achte\s+während\s+der\s+gesamten\s+reparatur|achte\s+beim\s+zusammenbau|setze\s+die\s+schrauben\s+zuerst|wenn\s+du\s+etwas\s+blaue\s+schraubensicherung|bevor\s+du\s+irgendwelche\s+schutzfolien|to\s+reassemble|during\s+reassembly|when\s+reassembling|reinstall\s+the\s+screws|keep\s+track\s+of\s+each\s+screw)/.test(
+      lower.trim()
+    ) ||
+    /(keine\s+schrauben|no\s+screws|unterlegscheiben|schraubenpfosten|washers\s+on\s+the\s+screw\s+posts|um\s+die\s+schieberasten\s+zu\s+befestigen|um\s+.*wieder\s+einzubauen)/.test(
+      lower
+    )
+  );
+}
+
+/**
+ * Strips any trailing reassembly instructions from a step (e.g. everything starting from
+ * "Um das untere Gehäuse wieder einzubauen:" / "To reassemble:") so reassembly tips never
+ * trigger clip/screw keywords during teardown classification.
+ */
+export function stripReassemblyTail(instructions: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of instructions) {
+    const clean = stripGuideMarkup(raw);
+    if (!clean) continue;
+    const lower = clean.toLowerCase().trim();
+    if (
+      /^(um\s+.*wieder\s+einzubauen|zum\s+wiedereinbau|beim\s+zusammenbau|to\s+reassemble|during\s+reassembly|reassembly\s*:)/i.test(
+        lower
+      )
+    ) {
+      break;
+    }
+    if (!isReassemblyOrInfoLine(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
+ * Strips tool-bit designations (`T3`, `T5`, `P5`, `PH00`, `Y000`) and mm dimensions
+ * so numbers inside them are never mistaken for screw counts.
+ */
+function stripToolBitsAndLengths(text: string): string {
+  return text
+    .replace(/\b(?:torx|pentalobe|phillips|tri-?point)\s*[tpjyh#]*\d+\b/gi, ' ')
+    .replace(/\b(?:t\d+|p\d+|ph\d+|y\d+|#\d+)\b/gi, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*mm\b/gi, ' ');
+}
+
+/**
+ * Strict DE/EN screw specification extractor:
+ * - Correctly handles singular ("eine Torx T3 Schraube", "die 3,8 mm Breitkopfschraube",
+ *   "die einzelne 4,0 mm lange Schraube", "1x") -> strictly 1 screw.
+ * - Never double-counts summary + breakdown ("die acht Schrauben: Vier 9,3 mm Schrauben / Vier 5 mm Schrauben" -> strictly 8!).
+ * - Never mistakes tool bits (T3, T5, P5, PH00) or mm lengths for screw counts.
+ */
+export function extractScrewSpecFromStep(
+  title: string,
+  instructions: string[]
+): { totalCount: number; driver: string; groups: ScrewGroupSpec[] } {
+  const cleanTitle = stripGuideMarkup(title);
+  const activeLines = stripReassemblyTail(instructions);
+  const fullClean = [cleanTitle, ...activeLines].join(' ');
+  const lowerFull = fullClean.toLowerCase();
+
+  // Reject info-only steps cleanly
+  if (
+    /^(informationen\s+zum\s+ausbau|hinweis|vorbereitung|information\s+about|for\s+your\s+information|before\s+you\s+begin)/i.test(
+      cleanTitle.trim()
+    )
+  ) {
+    return { totalCount: 0, driver: 'Phillips #00', groups: [] };
+  }
+
+  // Must mention actual screw nouns (not screwdriver / Schraubenpfosten / Schraubensicherung / Schraubenlöcher)
+  const sanitizedForNounCheck = lowerFull.replace(
+    /\b(schraubenzieher|schraubendreher|schraubenpfosten|schraubensicherung|schraubenloch|schraubenlöcher|schraubenlöchern|screwdriver|screwdrivers|screw\s*hole|screw\s*holes|screw\s*post|screw\s*posts)\b/g,
+    ' '
+  );
+  const hasScrewNoun =
+    /\b(screw|screws|[\wäöüß-]*schraube|[\wäöüß-]*schrauben)\b/i.test(sanitizedForNounCheck);
+  if (!hasScrewNoun) {
+    return { totalCount: 0, driver: 'Phillips #00', groups: [] };
+  }
+
+  // Must have a screw-removal context verb (or title "losschrauben" / "screws")
+  const hasRemovalContext =
+    /(losschraub|entfern|lös|herausdreh|rausdreh|remove|unscrew|loosen|take\s+out)/i.test(
+      lowerFull
+    ) ||
+    activeLines.some((l) => /^\s*(?:ein|eine|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|one|two|three|four|five|six|seven|eight|nine|ten|\d+x?)\s+\d+(?:[.,]\d+)?\s*mm/i.test(l));
+
+  if (!hasRemovalContext) {
+    return { totalCount: 0, driver: 'Phillips #00', groups: [] };
+  }
+
+  const driver = detectDriverFromText(fullClean);
+  const countWordPat =
+    '(?:one|single|two|both|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|ein|eine|einen|einzelne|einzelnen|zwei|beide|beiden|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwoelf|dreizehn|vierzehn|\\d+x?)';
+
+  // 1) Extract explicit length-annotated groups across lines (e.g. "Vier 9,3 mm Schrauben", "die beiden 2,1 mm langen Schrauben", "die 3,8 mm Breitkopfschraube", "die einzelne 4,0 mm lange Schraube")
+  const lengthGroups: ScrewGroupSpec[] = [];
+  const lengthCountRe = new RegExp(
+    `\\b(${countWordPat})\\s+(?:[\\wäöüß-]+\\s+){0,2}?(\\d+(?:[.,]\\d+)?)\\s*mm(?:\\s+[\\wäöüß-]+){0,3}?\\s+(?:[\\wäöüß-]*schrauben?|screws?)\\b`,
+    'gi'
+  );
+  const singularLengthRe =
+    /\b(?:die|eine|einen|the|a|an)\s+(?:einzelne\s+|single\s+)?(\d+(?:[.,]\d+)?)\s*mm(?:\s+[\wäöüß-]+){0,2}?\s+(?:[\wäöüß-]*schraube|screw)\b(?!n|s)/gi;
+
+  for (const line of activeLines) {
+    let matchedLine = false;
+    lengthCountRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = lengthCountRe.exec(line)) !== null) {
+      const cnt = parseCountToken(m[1]);
+      const mm = parseFloat(m[2].replace(',', '.'));
+      if (cnt && cnt >= 1 && cnt <= 20 && !Number.isNaN(mm) && mm > 0.4 && mm < 35) {
+        lengthGroups.push({ count: cnt, lengthMm: mm, driver });
+        matchedLine = true;
+      }
+    }
+    if (!matchedLine) {
+      singularLengthRe.lastIndex = 0;
+      while ((m = singularLengthRe.exec(line)) !== null) {
+        const mm = parseFloat(m[1].replace(',', '.'));
+        if (!Number.isNaN(mm) && mm > 0.4 && mm < 35) {
+          lengthGroups.push({ count: 1, lengthMm: mm, driver });
+          matchedLine = true;
+        }
+      }
+    }
+  }
+
+  if (lengthGroups.length > 0) {
+    const total = Math.min(16, lengthGroups.reduce((acc, g) => acc + g.count, 0));
+    return { totalCount: total, driver, groups: lengthGroups };
+  }
+
+  // 2) No length-annotated breakdown lines: extract count from tool-bit-stripped text
+  const stripped = stripToolBitsAndLengths(
+    sanitizedForNounCheck
+  );
+  const plainCountRe = new RegExp(
+    `\\b(${countWordPat})\\s+(?:[\\wäöüß-]+\\s+){0,3}?(?:[\\wäöüß-]*schrauben?|screws?)\\b`,
+    'gi'
+  );
+  const firstMmMatch = fullClean.match(/(\d+(?:[.,]\d+)?)\s*mm/i);
+  const defaultLen = firstMmMatch ? parseFloat(firstMmMatch[1].replace(',', '.')) : 3.2;
+
+  let total = 0;
+  let m: RegExpExecArray | null;
+  while ((m = plainCountRe.exec(stripped)) !== null) {
+    const cnt = parseCountToken(m[1]);
+    if (cnt && cnt >= 1 && cnt <= 20) {
+      total += cnt;
+    }
+  }
+
+  if (total > 0) {
+    const clamped = Math.min(16, total);
+    return {
+      totalCount: clamped,
+      driver,
+      groups: [{ count: clamped, lengthMm: defaultLen, driver }],
+    };
+  }
+
+  // 3) Check explicit singular screw noun ("die Schraube", "eine Torx T3 Schraube", "the screw", "a screw")
+  const hasSingular =
+    /\b(die|eine|einen|einzelne|the|a|an|single)\s+(?:[\wäöüß-]+\s+){0,3}(?:[\wäöüß-]*schraube|screw)\b(?!n|s)/i.test(
+      stripped
+    ) ||
+    (!/\b(schrauben|screws)\b/i.test(sanitizedForNounCheck) &&
+      /\b([\wäöüß-]*schraube|screw)\b/i.test(sanitizedForNounCheck));
+
+  if (hasSingular) {
+    return {
+      totalCount: 1,
+      driver,
+      groups: [{ count: 1, lengthMm: defaultLen, driver }],
+    };
+  }
+
+  // 4) Plural screws mentioned with explicit removal verb but zero numbers: conservative fallback of 2
+  if (/(losschraub|entfern|remove|unscrew)/i.test(lowerFull)) {
+    return {
+      totalCount: 2,
+      driver,
+      groups: [{ count: 2, lengthMm: defaultLen, driver }],
+    };
+  }
+
+  return { totalCount: 0, driver, groups: [] };
+}
+
+function linspace(a: number, b: number, n: number): number[] {
+  if (n <= 1) return [(a + b) * 0.5];
+  return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
+}
+
+function generateZonePositions(
+  zone: ScrewZone,
+  count: number,
+  dims: ArchetypeDims
+): [number, number][] {
+  const hw = dims.width * 0.45;
+  const hd = dims.depth * 0.45;
+  const pts: [number, number][] = [];
+
+  if (count <= 0) return pts;
+
+  switch (zone) {
+    case 'back_edge':
+      linspace(-hw * 0.88, hw * 0.88, count).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number((-hd).toFixed(2))])
+      );
+      return pts;
+    case 'front_edge':
+      linspace(-hw * 0.88, hw * 0.88, count).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number(hd.toFixed(2))])
+      );
+      return pts;
+    case 'left_edge':
+      linspace(-hd * 0.82, hd * 0.82, count).forEach((z) =>
+        pts.push([Number((-hw).toFixed(2)), Number(z.toFixed(2))])
+      );
+      return pts;
+    case 'right_edge':
+      linspace(-hd * 0.82, hd * 0.82, count).forEach((z) =>
+        pts.push([Number(hw.toFixed(2)), Number(z.toFixed(2))])
+      );
+      return pts;
+    case 'battery_connector': {
+      const cx = 0.35;
+      const cz = -dims.depth * 0.05;
+      if (count === 1) {
+        return [[Number(cx.toFixed(2)), Number(cz.toFixed(2))]];
+      }
+      linspace(cx - 0.65, cx + 0.65, count).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number(cz.toFixed(2))])
+      );
+      return pts;
+    }
+    case 'trackpad_bracket': {
+      const cx = 1.75;
+      const cz = -dims.depth * 0.03;
+      if (count === 1) {
+        return [[Number(cx.toFixed(2)), Number(cz.toFixed(2))]];
+      }
+      linspace(cx - 0.48, cx + 0.48, count).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number(cz.toFixed(2))])
+      );
+      return pts;
+    }
+    case 'center_board': {
+      const bw = hw * 0.68;
+      const bzTop = -hd * 0.56;
+      const bzBot = -hd * 0.14;
+      const topN = Math.ceil(count / 2);
+      const botN = count - topN;
+      linspace(-bw, bw, topN).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number(bzTop.toFixed(2))])
+      );
+      if (botN > 0) {
+        linspace(-bw, bw, botN).forEach((x) =>
+          pts.push([Number(x.toFixed(2)), Number(bzBot.toFixed(2))])
+        );
+      }
+      return pts;
+    }
+    case 'corners':
+    default: {
+      if (count === 1) {
+        return [[0, Number((-hd * 0.88).toFixed(2))]];
+      }
+      if (count === 2) {
+        return [
+          [Number((-hw * 0.78).toFixed(2)), Number((-hd).toFixed(2))],
+          [Number((hw * 0.78).toFixed(2)), Number((-hd).toFixed(2))],
+        ];
+      }
+      if (count === 4) {
+        return [
+          [Number((-hw).toFixed(2)), Number((-hd).toFixed(2))],
+          [Number(hw.toFixed(2)), Number((-hd).toFixed(2))],
+          [Number((-hw).toFixed(2)), Number(hd.toFixed(2))],
+          [Number(hw.toFixed(2)), Number(hd.toFixed(2))],
+        ];
+      }
+      const rearCount = Math.ceil(count / 2);
+      const frontCount = count - rearCount;
+      linspace(-hw * 0.9, hw * 0.9, rearCount).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number((-hd).toFixed(2))])
+      );
+      linspace(-hw * 0.9, hw * 0.9, frontCount).forEach((x) =>
+        pts.push([Number(x.toFixed(2)), Number(hd.toFixed(2))])
+      );
+      return pts;
+    }
+  }
+}
+
+/**
+ * Places screws cleanly according to structured screw groups & zones (zero duplicates, exact count).
+ * Handles MacBook 4-long + 4-short bottom-case screws (4 rear hinge edge + 4 front edge),
+ * trackpad perimeter screws, and small bracket/connector screws.
+ */
+export function placeScrewsByGroups(params: {
+  groups: ScrewGroupSpec[];
+  stepId: string;
+  stepIndex: number;
+  dims: ArchetypeDims;
+  partTopY: number;
+  targetPartId?: string;
+  stepText?: string;
+  defaultDriver?: string;
+  idPrefix?: string;
+}): RepairScrew[] {
+  const {
+    groups,
+    stepId,
+    stepIndex,
+    dims,
+    partTopY,
+    targetPartId = '',
+    stepText = '',
+    defaultDriver = 'Phillips #00',
+    idPrefix = 'scr',
+  } = params;
+
+  const validGroups = groups.filter((g) => g.count > 0);
+  if (validGroups.length === 0) return [];
+
+  const lower = stepText.toLowerCase();
+  const palette = ['#ef4444', '#f59e0b', '#38bdf8', '#a855f7', '#ec4899', '#10b981'];
+  const yPos = Number((partTopY + 0.14).toFixed(2));
+  const out: RepairScrew[] = [];
+  let seq = 0;
+
+  // Special case: MacBook / laptop bottom-case with 2 length groups (e.g. 4 long + 4 short) without explicit zones
+  const isTwoGroupBottomCase =
+    validGroups.length === 2 &&
+    !validGroups[0].zone &&
+    !validGroups[1].zone &&
+    (targetPartId.includes('bottom_plate') || targetPartId.includes('back_shell') || targetPartId.includes('cover'));
+
+  const sortedForTwoGroup = isTwoGroupBottomCase
+    ? [...validGroups].sort((a, b) => (b.lengthMm ?? 0) - (a.lengthMm ?? 0))
+    : validGroups;
+
+  sortedForTwoGroup.forEach((grp, gIdx) => {
+    const count = Math.min(16, Math.max(1, Math.round(grp.count)));
+    const len = typeof grp.lengthMm === 'number' && grp.lengthMm > 0.4 && grp.lengthMm < 35 ? grp.lengthMm : 3.2;
+    const driver = (grp.driver || defaultDriver).slice(0, 24);
+    const color = palette[(stepIndex + gIdx) % palette.length];
+
+    let positions: [number, number][] = [];
+
+    if (grp.zone) {
+      positions = generateZonePositions(grp.zone, count, dims);
+    } else if (isTwoGroupBottomCase) {
+      positions = generateZonePositions(gIdx === 0 ? 'back_edge' : 'front_edge', count, dims);
+    } else if (targetPartId.includes('trackpad_bracket')) {
+      positions = generateZonePositions('trackpad_bracket', count, dims);
+    } else if (targetPartId.includes('battery_bracket') || /(akkustecker|akkuplatine|battery\s+connector|battery\s+board)/i.test(lower)) {
+      positions = generateZonePositions('battery_connector', count, dims);
+    } else if (targetPartId.includes('trackpad')) {
+      // Distribute around the glass trackpad perimeter cleanly
+      const tw = dims.width * 0.19;
+      const tzTop = dims.depth * 0.12;
+      const tzBot = dims.depth * 0.44;
+      const topN = Math.ceil(count / 2);
+      const botN = count - topN;
+      linspace(-tw, tw, topN).forEach((x) =>
+        positions.push([Number(x.toFixed(2)), Number(tzTop.toFixed(2))])
+      );
+      if (botN > 0) {
+        linspace(-tw, tw, botN).forEach((x) =>
+          positions.push([Number(x.toFixed(2)), Number(tzBot.toFixed(2))])
+        );
+      }
+    } else if (/(hintere\s*kante|rückkante|back\s*edge|rear\s*edge|scharnier|hinge)/i.test(lower)) {
+      positions = generateZonePositions('back_edge', count, dims);
+    } else if (/(vordere\s*kante|vorderkante|front\s*edge)/i.test(lower)) {
+      positions = generateZonePositions('front_edge', count, dims);
+    } else if (/(linke\s*seite|left\s*edge|left\s*side)/i.test(lower)) {
+      positions = generateZonePositions('left_edge', count, dims);
+    } else if (/(rechte\s*seite|right\s*edge|right\s*side)/i.test(lower)) {
+      positions = generateZonePositions('right_edge', count, dims);
+    } else if (targetPartId.includes('pcb') || targetPartId.includes('fan')) {
+      positions = generateZonePositions('center_board', count, dims);
+    } else {
+      positions = generateZonePositions('corners', count, dims);
+    }
+
+    for (const [rx, rz] of positions) {
+      seq++;
+      out.push({
+        id: `${idPrefix}_${stepIndex + 1}_${seq}`,
+        label: `S${stepIndex + 1}-${seq}`,
+        group: `${len} mm ${driver} (Step ${stepIndex + 1})`,
+        driver,
+        lengthMm: len,
+        removedAtStep: stepIndex + 1,
+        liftVector: [0, 0.95, 0],
+        color,
+        position: [rx, yPos, rz],
+        explodedOffset: [0, Math.max(1.2, 4.4 - stepIndex * 0.25), 0],
+        stepId,
+      });
+    }
+  });
+
+  return out;
+}
+
 export function extractScrewsForArchetypeStep(
-  text: string,
+  title: string,
+  instructions: string[],
   stepId: string,
   stepIndex: number,
   dims: ArchetypeDims,
-  partTopY?: number
+  partTopY?: number,
+  targetPartId?: string
 ): RepairScrew[] {
-  const lower = text.toLowerCase();
-  if (!/(screw|schraube|schrauben|pentalobe|torx|phillips|tri-?point|jis)/i.test(lower)) {
-    return [];
-  }
-  // Avoid creating screws on steps that only mention "ohne Schrauben" or "already removed"
-  if (/(keine\s+schrauben|no\s+screws|reinstall\s+the\s+screws)/i.test(lower)) {
-    return [];
-  }
-
-  const mmMatch = text.match(/(\d+(?:[.,]\d+)?)\s*mm/i);
-  const countRegex =
-    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ein|eine|einen|zwei|beide|beiden|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwoelf|\d+)\s+(?:[\wäöüß#.,-]+\s+){0,4}(?:screws?|schrauben?)\b/gi;
-
-  let totalCount = 0;
-  let m: RegExpExecArray | null;
-  while ((m = countRegex.exec(text)) !== null) {
-    const token = m[1].toLowerCase();
-    const n = NUMBER_WORDS[token] ?? parseInt(token, 10);
-    if (!Number.isNaN(n) && n > 0 && n <= 16) {
-      totalCount += n;
-    }
-  }
-  if (totalCount === 0) {
-    if (/(entfern|lös|remove|unscrew|herausdreh)/i.test(lower) && /(screw|schraube)/i.test(lower)) {
-      totalCount = 4;
-    } else {
-      return [];
-    }
-  }
-  totalCount = Math.min(14, totalCount);
-
-  const lengthMm = mmMatch ? parseFloat(mmMatch[1].replace(',', '.')) : 3.2;
-  const driver = /p5|pentalobe/i.test(lower)
-    ? 'Pentalobe P5'
-    : /p2/i.test(lower)
-      ? 'Pentalobe P2'
-      : /t3\b/i.test(lower)
-        ? 'Torx T3'
-        : /t4\b/i.test(lower)
-          ? 'Torx T4'
-          : /t5\b/i.test(lower)
-            ? 'Torx T5'
-            : /t8\b/i.test(lower)
-              ? 'Torx T8'
-              : /torx/i.test(lower)
-                ? 'Torx'
-                : /y000|tri-?point/i.test(lower)
-                  ? 'Tri-Point Y000'
-                  : 'Phillips #00';
-
-  const palette = ['#ef4444', '#f59e0b', '#38bdf8', '#a855f7', '#ec4899', '#10b981'];
-  const color = palette[stepIndex % palette.length];
-  const { positions } = distributeScrewsInZone(text, totalCount, dims);
-  const yPos = typeof partTopY === 'number' ? partTopY + 0.14 : dims.topY;
-
-  return positions.map(([rx, rz], idx) => ({
-    id: `scr_${stepIndex + 1}_${idx + 1}`,
-    label: `S${stepIndex + 1}-${idx + 1}`,
-    group: `${lengthMm} mm ${driver} (Step ${stepIndex + 1})`,
-    driver,
-    lengthMm,
-    removedAtStep: stepIndex + 1,
-    liftVector: [0, 0.95, 0],
-    color,
-    position: [rx, Number(yPos.toFixed(2)), rz],
-    explodedOffset: [0, Math.max(1.2, 4.4 - stepIndex * 0.3), 0],
+  const spec = extractScrewSpecFromStep(title, instructions);
+  if (spec.totalCount === 0 || spec.groups.length === 0) return [];
+  return placeScrewsByGroups({
+    groups: spec.groups,
     stepId,
-  }));
+    stepIndex,
+    dims,
+    partTopY: typeof partTopY === 'number' ? partTopY : dims.topY - 0.14,
+    targetPartId,
+    stepText: `${title} ${instructions.join(' ')}`,
+    defaultDriver: spec.driver,
+  });
 }
 
-function findPartByKeyword(parts: RepairPart[], text: string): string[] {
-  const lower = text.toLowerCase();
-  const matched: string[] = [];
+export function classifyStepAction(
+  title: string,
+  instructions: string[],
+  screwCount: number
+): StepActionType {
+  const cleanTitle = stripGuideMarkup(title).toLowerCase();
+  const cleanBody = stripReassemblyTail(instructions).join(' ').toLowerCase();
+  const full = `${cleanTitle} ${cleanBody}`;
+
+  if (
+    /^(informationen\s+zum\s+ausbau|hinweis|vorbereitung|information\s+about|for\s+your\s+information|before\s+you\s+begin)/i.test(
+      cleanTitle.trim()
+    ) ||
+    /(der\s+akku\s+ist\s+mit\s+insgesamt|die\s+nächsten\s+beiden\s+schritte\s+sind\s+nur\s+notwendig)/i.test(
+      cleanBody
+    )
+  ) {
+    if (/(isopropyl|kunststoffkarte|klebestreifen|pull\s*tab)/i.test(full)) {
+      return 'peel_adhesive';
+    }
+    return 'info_only';
+  }
+
+  if (screwCount > 0) {
+    return 'unscrew';
+  }
+
+  if (
+    /(rasten\s+lösen|schieberasten|versteckte[n]?\s+rasten|clips?\s+lösen|release\s+the\s+clips|unclip|plektrum|opening\s+pick|saugnapf|suction\s+cup|öffne\s+das\s+untere\s+gehäuse|spalt\s+unter\s+dem)/i.test(
+      full
+    )
+  ) {
+    return 'pry_clips';
+  }
+
+  if (
+    /(klebestreifen|akkuklebestreifen|zuglasche|pull\s*tab|stretch-?release|adhesive\s+strip|isopropyl|kunststoffkarte|plastic\s+card|klebeverbindung\s+zum\s+rahmen)/i.test(
+      full
+    ) &&
+    !/(datenkabel|trackpadkabel|data\s+cable|flex\s+cable)/i.test(full)
+  ) {
+    return 'peel_adhesive';
+  }
+
+  if (
+    /(halterung.*entfernen|remove\s+the.*bracket|retainer\s+bracket|cowling|shield\s+bracket)/i.test(
+      full
+    )
+  ) {
+    return 'remove_bracket';
+  }
+
+  if (
+    /(abtrennen|datenkabel|trackpadkabel|akkustecker|zif-?anschluss|sicherungsbügel|druckstecker|press-?fit|wegbiegen|flachbandkabel|disconnect|unplug|flex\s+cable|ribbon\s+cable)/i.test(
+      full
+    )
+  ) {
+    return 'unplug_cable';
+  }
+
+  if (/(umdrehen|flip\s+over|flip\s+the\s+device)/i.test(cleanTitle)) {
+    return 'flip_device';
+  }
+
+  if (
+    /(entferne|entfernen|herausnehmen|abheben|abnehmen|ausbauen|remove|lift\s+out|lift\s+off|take\s+out|pull\s+out)/i.test(
+      full
+    )
+  ) {
+    return 'lift_part';
+  }
+
+  return 'info_only';
+}
+
+/**
+ * Strict physical-causality guardrail for part removal timing.
+ * Used by BOTH the deterministic parser AND to validate/sanitize Global-Timeline LLM schedules!
+ * Prevents bottom_case vanishing on screw/clip steps and battery vanishing on cable/tape/info steps.
+ */
+export function canRemovePartAtStep(params: {
+  part: RepairPart;
+  stepTitle: string;
+  stepInstructions: string[];
+  stepNum: number;
+  totalSteps: number;
+  guideTitle: string;
+  actionType?: StepActionType;
+}): boolean {
+  const { part, stepTitle, stepInstructions, stepNum, totalSteps, guideTitle, actionType } = params;
+  if ((part.layer ?? 0) <= 1) return false;
+
+  const cleanTitle = stripGuideMarkup(stepTitle).toLowerCase();
+  const activeBody = stripReassemblyTail(stepInstructions).join(' ').toLowerCase();
+  const full = `${cleanTitle} ${activeBody}`;
+
+  // Never remove on info-only, screw-only, or clip-prying steps
+  if (actionType === 'info_only' || actionType === 'unscrew' || actionType === 'pry_clips' || actionType === 'peel_adhesive') {
+    return false;
+  }
+
+  if (
+    /^(informationen\s+zum\s+ausbau|hinweis|vorbereitung|information\s+about|for\s+your\s+information)/i.test(
+      cleanTitle.trim()
+    )
+  ) {
+    return false;
+  }
+
+  const hasGenuineRemoveVerb =
+    /(entferne\b|entfernen\b|nimm\s+.*heraus|nimm\s+.*ab|heb[e]?\s+.*(?:ab|heraus)|schiebe\s+.*heraus|ausbauen|remove\b|lift\s+(?:off|out)|take\s+out|pull\s+out)/i.test(
+      full
+    );
+
+  // Guard 1: Bottom case / outer cover
+  const isOuterCover =
+    part.id.includes('bottom_plate') ||
+    part.id.includes('back_glass') ||
+    part.id.includes('back_shell') ||
+    part.id.includes('cover');
+
+  if (isOuterCover) {
+    // NEVER remove cover on screw, suction-cup, or clip/rasten steps
+    if (
+      /(rasten\s+lösen|schieberasten|versteckte[n]?\s+rasten|saugnapf|suction\s+cup|plektrum|opening\s+pick|clips?\s+lösen|release\s+the\s+clips|unclip|losschraub|pentalobe|schrauben,\s+mit\s+denen|halte\s+das\s+untere\s+gehäuse\s+flach)/i.test(
+        full
+      )
+    ) {
+      return false;
+    }
+    const targetsCover =
+      /(untergehäuse|untere[sn]?\s+gehäuse|bodenplatte|rückseite|rückschale|rückglas|gehäuseboden|abdeckung|bottom\s*case|lower\s*case|bottom\s*plate|back\s*cover|rear\s*cover|back\s*glass|back\s*shell|cover\s*panel)/i.test(
+        full
+      );
+    return hasGenuineRemoveVerb && targetsCover;
+  }
+
+  // Guard 2: Main Battery Assembly
+  const isBattery = part.kind === 'battery' || part.id.includes('_battery');
+  if (isBattery) {
+    // NEVER remove battery on compound sub-parts, cables, tape, info, or brackets!
+    if (
+      /(akkuplatine|akkustecker|akkukabel|akkudatenkabel|datenkabel\s+zur\s+akkuplatine|battery\s*board|battery\s*connector|battery\s*cable|battery\s*flex|bmu|klebeband|klebestreifen|akkuklebestreifen|zuglasche|pull\s*tab|adhesive|isopropyl|kunststoffkarte|plastic\s+card|informationen\s+zum\s+ausbau|halterung|abdeckung|losschraub)/i.test(
+        cleanTitle || full
+      )
+    ) {
+      return false;
+    }
+    // Check body too for cable/tape/alcohol steps that have blank title
+    if (
+      /(datenkabel|zif-?anschluss|sicherungsbügel|klebestreifen|zuglasche|isopropyl|kunststoffkarte|akkustecker|spielkarte)/i.test(
+        activeBody
+      ) &&
+      !/(akku\s+entfernen|schiebe\s+den\s+akku\s+aus\s+dem\s+rahmen|remove\s+the\s+battery|lift\s+the\s+battery\s+out)/i.test(
+        full
+      )
+    ) {
+      return false;
+    }
+
+    // Must explicitly target the actual battery (word-bounded so "akkuplatine"/"akkustecker" don't match!)
+    const targetsActualBattery =
+      /\b(akku|akkus|batterie|battery)\b/i.test(
+        full.replace(/\b(akkuplatine|akkustecker|akkukabel|akkuklebestreifen|battery\s+connector|battery\s+board|battery\s+cable)\b/gi, ' ')
+      );
+    if (!targetsActualBattery || !hasGenuineRemoveVerb) return false;
+
+    // Final-third guard: if guide title is about replacing the battery, don't vanish battery before final third unless step title explicitly says "Akku entfernen" / "Remove battery"
+    const guideIsBatterySwap = /(akku|battery|batterie)/i.test(guideTitle);
+    const explicitTitleRemoval = /^(akku\s+entfernen|batterie\s+entfernen|remove\s+(?:the\s+)?battery|battery\s+removal)/i.test(
+      cleanTitle.trim()
+    );
+    if (guideIsBatterySwap && totalSteps >= 8 && stepNum < Math.floor(totalSteps * 0.6) && !explicitTitleRemoval) {
+      return false;
+    }
+    return true;
+  }
+
+  // Guard 3: Logic Board / Display — never remove just because another part is attached "am Logic Board" or "Klappe das Display auf"
+  if (part.kind === 'pcb' || part.id.includes('_pcb')) {
+    if (/(am\s+logic\s+board|vom\s+logic\s+board|mit\s+dem\s+logic\s+board|on\s+the\s+logic\s+board|from\s+the\s+logic\s+board)/i.test(full)) {
+      return false;
+    }
+    return (
+      hasGenuineRemoveVerb &&
+      /(logic\s*board|hauptplatine|motherboard|mainboard)/i.test(cleanTitle || activeBody)
+    );
+  }
+
+  if (part.kind === 'lcd' || part.id.includes('display') || part.id.includes('_lid')) {
+    if (/(klappe\s+das\s+display|open\s+the\s+display|displaykabel|display\s+cable)/i.test(full)) {
+      return false;
+    }
+    return hasGenuineRemoveVerb && /\b(display|bildschirm|screen|lcd|oled)\b/i.test(cleanTitle);
+  }
+
+  // Guard 4: Trackpad (never remove on "Trackpadkabel" / "Halterung des Trackpadkabels" / "Trackpad losschrauben")
+  if (part.id === 'arch_laptop_trackpad') {
+    if (/(trackpadkabel|halterung|losschraub|bracket|cable|screw)/i.test(cleanTitle)) {
+      return false;
+    }
+    return (
+      hasGenuineRemoveVerb &&
+      /(entferne\s+das\s+trackpad|trackpad\s+entfernen|remove\s+the\s+trackpad)/i.test(full)
+    );
+  }
+
+  // Guard 5: Small removable sub-parts (brackets, flex cables, fans, speakers)
+  if (part.id.includes('trackpad_bracket')) {
+    return (
+      hasGenuineRemoveVerb &&
+      /(halterung.*trackpad|trackpad.*bracket)/i.test(full) &&
+      !/(losschraub|screw)/i.test(cleanTitle)
+    );
+  }
+
+  if (part.id.includes('ribbon_bat')) {
+    return (
+      /(entferne\s+das\s+datenkabel|datenkabel\s+entfernen|remove\s+the\s+battery\s+data\s+cable)/i.test(
+        full
+      )
+    );
+  }
+
+  if (part.id.includes('trackpad_flex')) {
+    return (
+      /(trackpadkabel\s+wegbiegen|ziehe\s+das\s+trackpadkabel\s+vom\s+gerät\s+ab|remove\s+the\s+trackpad\s+cable)/i.test(
+        full
+      )
+    );
+  }
+
+  if (part.id.includes('battery_bracket')) {
+    // Battery connector stays hinged up during repair (removed only if explicitly removed as a board)
+    return (
+      hasGenuineRemoveVerb &&
+      /(akkuplatine\s+entfernen|remove\s+the\s+battery\s+board|remove\s+the\s+battery\s+connector\s+bracket)/i.test(
+        full
+      )
+    );
+  }
+
+  return hasGenuineRemoveVerb;
+}
+
+function findPartByKeyword(
+  parts: RepairPart[],
+  title: string,
+  instructions: string[],
+  coverAlreadyRemoved: boolean
+): string[] {
+  const cleanTitle = stripGuideMarkup(title).toLowerCase();
+  const activeBody = stripReassemblyTail(instructions).join(' ').toLowerCase();
+  const full = `${cleanTitle} ${activeBody}`;
   const hasId = (frag: string) => parts.find((p) => p.id.includes(frag))?.id;
 
   const coverId =
     hasId('bottom_plate') || hasId('back_glass') || hasId('back_shell') || hasId('cover') || parts[parts.length - 1]?.id;
-  const batteryId = hasId('battery') || hasId('psu');
-  const pcbId = hasId('pcb');
+  const batteryId = hasId('_battery') || hasId('psu');
+  const batteryBracketId = hasId('battery_bracket');
+  const batteryFlexId = hasId('ribbon_bat') || hasId('ribbon');
+  const trackpadBracketId = hasId('trackpad_bracket');
+  const trackpadFlexId = hasId('trackpad_flex');
+  const trackpadId = parts.find((p) => p.id.includes('trackpad') && !p.id.includes('bracket') && !p.id.includes('flex'))?.id;
+  const pcbId = hasId('_pcb');
   const fanId = hasId('fan') || hasId('cooling');
-  const trackpadId = hasId('trackpad');
   const speakerId = hasId('speaker') || hasId('bottom_mod') || hasId('rumble');
-  const ribbonId = hasId('ribbon');
   const displayId = hasId('display') || hasId('lid') || hasId('front');
 
-  if (/(bodenplatte|gehäuseboden|bottom\s*case|bottom\s*plate|rückseite|back\s*cover|rear\s*cover|pentalobe|abdeckung|deckel|gehäuse|shell|clips|saugnapf|suction)/.test(lower) && coverId) {
-    matched.push(coverId);
+  // 1) Specific sub-parts FIRST so compound German/English words never leak onto main assemblies!
+  if (/(halterung\s+des\s+trackpadkabel|trackpad\s*cable\s*bracket|trackpad\s*bracket)/i.test(full) && trackpadBracketId) {
+    return [trackpadBracketId];
   }
-  if (/(akku|batterie|battery|klebestreifen|pull\s*tab|adhesive\s*strip|bmu)/.test(lower) && batteryId) {
-    matched.push(batteryId);
+  if (/(trackpadkabel|trackpad\s*cable|trackpad\s*flex)/i.test(full) && trackpadFlexId) {
+    return [trackpadFlexId];
   }
-  if (/(kabel|stecker|connector|zif|flex|ribbon|flachband|trennen|abziehen|unplug|disconnect)/.test(lower) && ribbonId) {
-    matched.push(ribbonId);
+  if (
+    /(datenkabel\s+zur\s+akkuplatine|datenkabel\s+entfernen|zif-?anschluss.*akkuplatine|battery\s*data\s*cable)/i.test(
+      full
+    ) &&
+    batteryFlexId
+  ) {
+    return [batteryFlexId];
   }
-  if (/(lüfter|fan|kühl|heatsink|heatpipe)/.test(lower) && fanId) {
-    matched.push(fanId);
-  }
-  if (/(trackpad|touchpad)/.test(lower) && trackpadId) {
-    matched.push(trackpadId);
-  }
-  if (/(lautsprecher|speaker|taptic|vibrat|rumble|usb-?c|ladebuchse|charging)/.test(lower) && speakerId) {
-    matched.push(speakerId);
-  }
-  if (/(logic\s*board|mainboard|motherboard|hauptplatine|platine|pcb)/.test(lower) && pcbId) {
-    matched.push(pcbId);
-  }
-  if (/(bildschirm|display|screen|lcd|oled|scharnier|hinge)/.test(lower) && !/(bodenplatte|bottom\s*case)/.test(lower) && displayId) {
-    matched.push(displayId);
+  if (/(akkustecker|akkuplatine|battery\s*connector|battery\s*board|bmu)/i.test(full)) {
+    if (/(zif|datenkabel|klebeband)/i.test(full) && batteryFlexId) {
+      return [batteryFlexId];
+    }
+    if (batteryBracketId) return [batteryBracketId];
+    if (batteryFlexId) return [batteryFlexId];
   }
 
-  return Array.from(new Set(matched));
+  // 2) Outer cover / bottom case (prioritized before cover is removed, or when explicitly named)
+  if (
+    (/(untergehäuse|untere[sn]?\s+gehäuse|bodenplatte|gehäuseboden|bottom\s*case|lower\s*case|bottom\s*plate|rückseite|rückschale|rückglas|back\s*cover|rear\s*cover|pentalobe|rasten\s+lösen|schieberasten|saugnapf|suction\s+cup)/i.test(
+      full
+    ) ||
+      (!coverAlreadyRemoved && /(clips|klips|plektrum|gehäuseteil)/i.test(full))) &&
+    coverId
+  ) {
+    return [coverId];
+  }
+
+  // 3) Trackpad assembly (excluding bracket/cable handled above)
+  if (/(trackpad|touchpad)/i.test(full) && trackpadId) {
+    return [trackpadId];
+  }
+
+  // 4) Main battery & adhesive pull-tabs
+  if (
+    /(akku|batterie|battery|klebestreifen|pull\s*tab|adhesive\s*strip|zuglasche|isopropyl|kunststoffkarte)/i.test(
+      full
+    ) &&
+    batteryId
+  ) {
+    return [batteryId];
+  }
+
+  // 5) Fans, speakers, general ribbons, PCB, display
+  if (/(lüfter|fan|kühl|heatsink|heatpipe)/i.test(full) && fanId) {
+    return [fanId];
+  }
+  if (/(lautsprecher|speaker|taptic|vibrat|rumble|usb-?c|ladebuchse|charging)/i.test(full) && speakerId) {
+    return [speakerId];
+  }
+  if (/(kabel|stecker|connector|zif|flex|ribbon|flachband|trennen|abziehen|unplug|disconnect)/i.test(full) && batteryFlexId) {
+    return [batteryFlexId];
+  }
+  if (
+    /(logic\s*board|mainboard|motherboard|hauptplatine|platine|pcb)/i.test(cleanTitle) &&
+    pcbId
+  ) {
+    return [pcbId];
+  }
+  if (/(bildschirm|display|screen|lcd|oled|scharnier|hinge)/i.test(cleanTitle) && displayId) {
+    return [displayId];
+  }
+
+  return [];
 }
 
 /**
  * Applies a rich, deterministic 3D archetype & smart DE/EN spatial mapping to any imported RepairGuide.
- * Guarantees realistic hardware layers, edge-aligned screws, progressive `removedAtStep`,
- * and realistic hinge/slide/lift animations even when Local AI is offline.
+ * Guarantees realistic hardware layers, exact screw counts, strict part-removal guardrails,
+ * and glowing clip/pull-tab cues even when Local AI is offline.
  */
 export function applyDeterministicSpatialLayout(
   guide: RepairGuide,
@@ -1179,18 +1935,26 @@ export function applyDeterministicSpatialLayout(
     parts.find((p) => p.kind === 'shell' && (p.layer ?? 0) >= 4) ?? parts[parts.length - 1];
   const partRemovedStepMap = new Map<string, number>();
   const allScrews: RepairScrew[] = [];
-  const hotspots: HotspotPin[] = [...(guide.hotspots ?? [])];
+  const hotspots: HotspotPin[] = [];
+  const totalSteps = guide.steps.length;
+
+  let lastKnownTitle = '';
 
   const steps: RepairStep[] = guide.steps.map((step, idx) => {
     const stepNum = idx + 1;
-    const text = `${step.title} ${step.instructions.join(' ')}`;
-    const lower = text.toLowerCase();
-    let targets = findPartByKeyword(parts, text);
+    // Inherit section title for untitled iFixit continuation steps (e.g. Steps 8-9 under Step 7 "Akkuplatine abtrennen")
+    const effectiveTitle = step.title?.trim() ? step.title.trim() : lastKnownTitle;
+    if (step.title?.trim()) {
+      lastKnownTitle = step.title.trim();
+    }
+
+    const coverAlreadyOff = coverPart ? (partRemovedStepMap.get(coverPart.id) ?? 99) < stepNum : false;
+    let targets = findPartByKeyword(parts, effectiveTitle, step.instructions, coverAlreadyOff);
+
     if (targets.length === 0) {
-      // Progressive default layer targeting based on step order
-      const coverAlreadyOff = coverPart ? (partRemovedStepMap.get(coverPart.id) ?? 99) < stepNum : false;
-      if (!coverAlreadyOff && coverPart) targets = [coverPart.id];
-      else {
+      if (!coverAlreadyOff && coverPart) {
+        targets = [coverPart.id];
+      } else {
         const remaining = parts
           .filter((p) => (partRemovedStepMap.get(p.id) ?? 99) >= stepNum && (p.layer ?? 0) >= 2)
           .sort((a, b) => (b.layer ?? 0) - (a.layer ?? 0));
@@ -1200,71 +1964,133 @@ export function applyDeterministicSpatialLayout(
 
     const primaryPart = parts.find((p) => p.id === targets[0]) ?? parts[0];
     const partTopY = primaryPart.position[1] + primaryPart.size[1] * 0.5;
-    const stepScrews = extractScrewsForArchetypeStep(text, step.id, idx, dims, partTopY);
+    const stepScrews = extractScrewsForArchetypeStep(
+      effectiveTitle,
+      step.instructions,
+      step.id,
+      idx,
+      dims,
+      partTopY,
+      primaryPart.id
+    );
     allScrews.push(...stepScrews);
 
-    const isScrewOnly =
-      stepScrews.length > 0 &&
-      !/(abheben|abnehmen|entfernen\s+sie\s+die\s+bodenplatte|lift\s+off|remove\s+the\s+bottom|remove\s+the\s+cover|aufhebeln|ausklipsen|slide\s+off|herausnehmen)/.test(
-        lower
-      );
+    const actionType = classifyStepAction(effectiveTitle, step.instructions, stepScrews.length);
+    const fullLower = `${stripGuideMarkup(effectiveTitle)} ${step.instructions.map(stripGuideMarkup).join(' ')}`.toLowerCase();
+    const partAnimations: Record<string, PartAnimationConfig> = {};
 
-    const isRemovalAction =
-      !isScrewOnly &&
-      /(abheben|abnehmen|entfernen|herausnehmen|ausbauen|lösen|trennen|abziehen|aufklappen|schieben|lift|remove|pull\s+off|pry|slide|disconnect|unplug|separate|peel)/.test(
-        lower
-      );
-
-    const partAnimations: Record<string, PartAnimationConfig> = { ...(step.partAnimations ?? {}) };
-
-    // Assign realistic animations & progressive removedAtStep
+    // Strictly apply physical-causality removal guardrails
     for (const tid of targets) {
       const p = parts.find((x) => x.id === tid);
       if (!p) continue;
-      if (isRemovalAction && !partRemovedStepMap.has(tid) && (p.layer ?? 0) >= 2) {
+      if (
+        !partRemovedStepMap.has(tid) &&
+        canRemovePartAtStep({
+          part: p,
+          stepTitle: step.title || effectiveTitle,
+          stepInstructions: step.instructions,
+          stepNum,
+          totalSteps,
+          guideTitle: guide.title,
+          actionType,
+        })
+      ) {
         partRemovedStepMap.set(tid, stepNum);
       }
 
-      if (/(aufklappen|klappen|fold|hinge|scharnier|book)/.test(lower) && p.kind === 'shell') {
-        partAnimations[tid] = {
-          hingePivot: [0, 0, -p.size[2] * 0.5],
-          hingeAxis: 'x',
-          hingeAngleDeg: -95,
-        };
-      } else if (/(schieben|schieb|slide|nach\s+vorne|toward\s+the\s+front)/.test(lower) && p.kind === 'shell') {
-        partAnimations[tid] = {
-          slideVector: [0, 0.2, 2.2],
-        };
-      } else if (/(clips|klips|saugnapf|suction|hebeln|pry)/.test(lower) && p.kind === 'shell') {
-        partAnimations[tid] = {
-          hingePivot: [0, 0, -p.size[2] * 0.48],
-          hingeAxis: 'x',
-          hingeAngleDeg: -26,
-        };
-        // Add subtle edge pry hotspots
+      // Animations: keep bottom case seated/visibly in place on pry_clips (subtle edge markers, NO vanishing!)
+      if (actionType === 'pry_clips' && p.kind === 'shell') {
+        const isLeftOnly = /(linke[n]?\s+rasten|left\s+clip|anderen\s+seite)/i.test(fullLower);
+        const isRightOnly = /(rechte[n]?\s+rasten|right\s+clip)/i.test(fullLower);
+        const isRearSlide = /(schieberasten|hinteren?\s+kante|rear\s+edge)/i.test(fullLower);
+
+        if (isRearSlide) {
+          partAnimations[tid] = { slideVector: [0, 0.08, 0.65] };
+          hotspots.push(
+            {
+              id: `hs_clip_rl_${stepNum}`,
+              label: detectedLocale === 'de' ? 'Schieberaste hinten links' : 'Rear Slide Clip L',
+              stepId: step.id,
+              position: [Number((-dims.width * 0.34).toFixed(2)), Number((partTopY + 0.16).toFixed(2)), Number((-dims.depth * 0.45).toFixed(2))],
+              color: '#38bdf8',
+              note: detectedLocale === 'de' ? 'Bodenplatte flach nach vorne ziehen.' : 'Pull cover flat away from rear edge.',
+            },
+            {
+              id: `hs_clip_rr_${stepNum}`,
+              label: detectedLocale === 'de' ? 'Schieberaste hinten rechts' : 'Rear Slide Clip R',
+              stepId: step.id,
+              position: [Number((dims.width * 0.34).toFixed(2)), Number((partTopY + 0.16).toFixed(2)), Number((-dims.depth * 0.45).toFixed(2))],
+              color: '#38bdf8',
+              note: detectedLocale === 'de' ? 'Bodenplatte flach nach vorne ziehen.' : 'Pull cover flat away from rear edge.',
+            }
+          );
+        } else if (isRightOnly) {
+          hotspots.push({
+            id: `hs_clip_r_${stepNum}`,
+            label: detectedLocale === 'de' ? 'Versteckte Raste rechts' : 'Right Edge Clip',
+            stepId: step.id,
+            position: [Number((dims.width * 0.46).toFixed(2)), Number((partTopY + 0.16).toFixed(2)), Number((dims.depth * 0.12).toFixed(2))],
+            color: '#38bdf8',
+            note: detectedLocale === 'de' ? 'Plektrum vorsichtig an der rechten Kante entlangführen.' : 'Slide opening pick along right edge.',
+          });
+        } else if (isLeftOnly) {
+          hotspots.push({
+            id: `hs_clip_l_${stepNum}`,
+            label: detectedLocale === 'de' ? 'Versteckte Raste links' : 'Left Edge Clip',
+            stepId: step.id,
+            position: [Number((-dims.width * 0.46).toFixed(2)), Number((partTopY + 0.16).toFixed(2)), Number((dims.depth * 0.12).toFixed(2))],
+            color: '#38bdf8',
+            note: detectedLocale === 'de' ? 'Plektrum vorsichtig an der linken Kante entlangführen.' : 'Slide opening pick along left edge.',
+          });
+        } else {
+          hotspots.push(
+            {
+              id: `hs_clip_fl_${stepNum}`,
+              label: detectedLocale === 'de' ? 'Saugnapf / Vorderkante' : 'Suction Cup / Front Edge',
+              stepId: step.id,
+              position: [0, Number((partTopY + 0.18).toFixed(2)), Number((dims.depth * 0.42).toFixed(2))],
+              color: '#38bdf8',
+              note: detectedLocale === 'de' ? 'Leichten Spalt an der Vorderkante erzeugen.' : 'Create small gap along front edge.',
+            }
+          );
+        }
+      } else if (actionType === 'peel_adhesive' && (p.kind === 'battery' || p.id.includes('battery'))) {
         hotspots.push(
           {
-            id: `hs_pry_l_${stepNum}`,
-            label: detectedLocale === 'de' ? 'Clip / Hebelpunkt links' : 'Left Edge Clip',
+            id: `hs_tab_l_${stepNum}`,
+            label: detectedLocale === 'de' ? 'Klebestreifen-Zuglasche' : 'Adhesive Pull Tab',
             stepId: step.id,
-            position: [Number((-dims.width * 0.44).toFixed(2)), Number((partTopY + 0.15).toFixed(2)), Number((dims.depth * 0.35).toFixed(2))],
-            color: '#38bdf8',
-            note: detectedLocale === 'de' ? 'Halteclip vorsichtig lösen.' : 'Release retention clip carefully.',
+            position: [Number((-dims.width * 0.22).toFixed(2)), Number((partTopY + 0.14).toFixed(2)), Number((dims.depth * 0.42).toFixed(2))],
+            color: '#f59e0b',
+            note: detectedLocale === 'de' ? 'Klebestreifen flach und langsam herausziehen.' : 'Pull stretch-release tab slowly at a flat angle.',
           },
           {
-            id: `hs_pry_r_${stepNum}`,
-            label: detectedLocale === 'de' ? 'Clip / Hebelpunkt rechts' : 'Right Edge Clip',
+            id: `hs_tab_r_${stepNum}`,
+            label: detectedLocale === 'de' ? 'Klebestreifen-Zuglasche' : 'Adhesive Pull Tab',
             stepId: step.id,
-            position: [Number((dims.width * 0.44).toFixed(2)), Number((partTopY + 0.15).toFixed(2)), Number((dims.depth * 0.35).toFixed(2))],
-            color: '#38bdf8',
-            note: detectedLocale === 'de' ? 'Halteclip vorsichtig lösen.' : 'Release retention clip carefully.',
+            position: [Number((dims.width * 0.22).toFixed(2)), Number((partTopY + 0.14).toFixed(2)), Number((dims.depth * 0.42).toFixed(2))],
+            color: '#f59e0b',
+            note: detectedLocale === 'de' ? 'Klebestreifen flach und langsam herausziehen.' : 'Pull stretch-release tab slowly at a flat angle.',
           }
         );
+      } else if (actionType === 'lift_part' && p.kind === 'shell') {
+        if (/(aufklappen|klappen|fold|hinge|scharnier|book)/i.test(fullLower)) {
+          partAnimations[tid] = {
+            hingePivot: [0, 0, -p.size[2] * 0.5],
+            hingeAxis: 'x',
+            hingeAngleDeg: -95,
+          };
+        }
+      } else if (actionType === 'unplug_cable' && p.id.includes('battery_bracket')) {
+        partAnimations[tid] = {
+          hingePivot: [0, 0, -p.size[2] * 0.42],
+          hingeAxis: 'x',
+          hingeAngleDeg: -38,
+        };
       }
     }
 
-    // Camera framing adjusted by view side / action zone
-    const isFlippedFront = /(umdrehen|flip\s+over|vorderseite|display\s+öffnen|open\s+the\s+display)/.test(lower);
+    const isFlippedFront = /(umdrehen|flip\s+over|vorderseite|display\s+öffnen|open\s+the\s+display)/i.test(fullLower);
     const camPos: Vec3 = isFlippedFront
       ? [3.5, 13.5, 15.5]
       : idx % 2 === 0
@@ -1299,7 +2125,7 @@ export function applyDeterministicSpatialLayout(
     device: {
       ...guide.device,
       category: guide.device.category || archetype,
-      notes: `${guide.device.notes || ''} [Archetype: ${archetype}]`.trim(),
+      notes: `${(guide.device.notes || '').replace(/\[Archetype:\s*[a-z_]+\]/gi, '').trim()} [Archetype: ${archetype}]`.trim(),
     },
     parts: finalParts,
     screws: allScrews,

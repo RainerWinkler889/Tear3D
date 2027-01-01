@@ -10,9 +10,11 @@ import {
   ChevronUp,
   ExternalLink,
   Info,
+  Loader2,
   Pencil,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   Wrench,
 } from 'lucide-react';
 import {
@@ -28,11 +30,14 @@ import {
   translateWarningCategory,
   UI_STRINGS,
 } from '../i18n/translations';
+import { LocalAiState } from '../store/localAi';
+import { refineSingleStepWithVisionLlm } from '../adapters/localLlmAdapter';
 
 interface InspectorPanelProps {
   guide: RepairGuide;
   activeStep: RepairStep;
   locale: Locale;
+  localAi: LocalAiState;
   displayPosition: number;
   totalSteps: number;
   reassemblyMode: boolean;
@@ -50,12 +55,14 @@ interface InspectorPanelProps {
   onFocusPart: (partId: string) => void;
   onFocusScrew: (screwId: string) => void;
   onToggleEditMode: () => void;
+  onUpdateGuide: (updated: RepairGuide) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   guide,
   activeStep,
   locale,
+  localAi,
   displayPosition,
   totalSteps,
   reassemblyMode,
@@ -73,15 +80,42 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onFocusPart,
   onFocusScrew,
   onToggleEditMode,
+  onUpdateGuide,
 }) => {
   const t = UI_STRINGS[locale];
+  const isDe = locale === 'de';
   const [photoExpanded, setPhotoExpanded] = useState<boolean>(true);
   const [photoFailed, setPhotoFailed] = useState<boolean>(false);
+  const [visionBusy, setVisionBusy] = useState<boolean>(false);
+  const [visionStatus, setVisionStatus] = useState<{ text: string; ok: boolean } | null>(null);
 
-  // Reset error flag whenever the step's reference photo URL changes
+  // Reset error & single-step vision status whenever switching step or photo URL
   useEffect(() => {
     setPhotoFailed(false);
+    setVisionStatus(null);
   }, [activeStep.referenceImageUrl, activeStep.id]);
+
+  const handleRefineStepWithVision = async () => {
+    if (!localAi.activeModel || visionBusy || !activeStep.referenceImageUrl) return;
+    setVisionBusy(true);
+    setVisionStatus(null);
+    try {
+      const res = await refineSingleStepWithVisionLlm(guide, activeStep.id, localAi.activeModel, {
+        locale,
+      });
+      if (res.status === 'ok') {
+        onUpdateGuide(res.guide);
+      }
+      setVisionStatus({ text: res.diagnostic, ok: res.status === 'ok' });
+    } catch (err) {
+      setVisionStatus({
+        text: err instanceof Error ? err.message : String(err),
+        ok: false,
+      });
+    } finally {
+      setVisionBusy(false);
+    }
+  };
 
   const stepScrewSet = useMemo(() => new Set(activeStep.screwIds ?? []), [activeStep]);
   const stepRibbonSet = useMemo(() => new Set(activeStep.ribbonIds ?? []), [activeStep]);
@@ -159,24 +193,55 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
       {/* Scrollable Body */}
       <div className="inspector-scroll">
-        {/* Optional Collapsible Real Hardware Reference Photo (gracefully hidden if offline/unavailable) */}
+        {/* Optional Collapsible Real Hardware Reference Photo + On-Demand Single-Step Vision Refinement */}
         {activeStep.referenceImageUrl && !photoFailed && (
           <section className="panel-section ref-photo-card">
-            <button
-              type="button"
-              className="ref-photo-toggle"
-              onClick={() => setPhotoExpanded((v) => !v)}
-              aria-expanded={photoExpanded}
-            >
-              <span className="section-title">
-                <Camera size={13} />
-                <span>{t.referencePhotoTitle}</span>
-              </span>
-              <span className="ref-photo-chevron">
-                {photoExpanded ? t.referencePhotoHide : t.referencePhotoShow}
-                {photoExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </span>
-            </button>
+            <div className="ref-photo-header-bar">
+              <button
+                type="button"
+                className="ref-photo-toggle"
+                onClick={() => setPhotoExpanded((v) => !v)}
+                aria-expanded={photoExpanded}
+              >
+                <span className="section-title">
+                  <Camera size={13} />
+                  <span>{t.referencePhotoTitle}</span>
+                </span>
+                <span className="ref-photo-chevron">
+                  {photoExpanded ? t.referencePhotoHide : t.referencePhotoShow}
+                  {photoExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </span>
+              </button>
+              {localAi.status === 'online' && localAi.activeModel && (
+                <button
+                  type="button"
+                  className="vision-refine-btn"
+                  disabled={visionBusy}
+                  onClick={() => void handleRefineStepWithVision()}
+                  title={
+                    isDe
+                      ? `Nur dieses eine Schrittfoto (<=512px) per ${localAi.activeModel.displayName} analysieren`
+                      : `Analyze only this single step photo (<=512px) with ${localAi.activeModel.displayName}`
+                  }
+                >
+                  {visionBusy ? <Loader2 size={11} className="spin" /> : <Sparkles size={11} />}
+                  <span>
+                    {visionBusy
+                      ? isDe
+                        ? 'Vision läuft…'
+                        : 'Refining…'
+                      : isDe
+                        ? 'Positionen per Vision verfeinern'
+                        : 'Refine Positions with Vision'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {visionStatus && (
+              <div className={`vision-inline-status ${visionStatus.ok ? 'ok' : 'fallback'}`}>
+                {visionStatus.text}
+              </div>
+            )}
             {photoExpanded && (
               <div className="ref-photo-body">
                 <img

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Edges } from '@react-three/drei';
-import { RepairPart } from '../types/repair';
+import { RepairPart, RepairStep } from '../types/repair';
 import { ProceduralTexturePack } from '../utils/proceduralTextures';
 
 interface ArchetypePartMeshProps {
@@ -9,6 +9,8 @@ interface ArchetypePartMeshProps {
   outlineColor: string | null;
   isGhost: boolean;
   effectiveOpacity: number;
+  isActive?: boolean;
+  activeStep?: RepairStep;
 }
 
 /**
@@ -22,10 +24,25 @@ export const ArchetypePartMesh: React.FC<ArchetypePartMeshProps> = ({
   outlineColor,
   isGhost,
   effectiveOpacity,
+  isActive = false,
+  activeStep,
 }) => {
   const [sx, sy, sz] = part.size;
   const id = part.id;
   const transparent = isGhost || effectiveOpacity < 0.99;
+  const stepText = activeStep
+    ? `${activeStep.title} ${activeStep.instructions.join(' ')}`.toLowerCase()
+    : '';
+  const isClipPryStep =
+    isActive &&
+    /(rasten|schieberasten|clip|klips|plektrum|saugnapf|suction|opening\s+pick|öffne\s+das\s+untere)/i.test(
+      stepText
+    );
+  const isAdhesivePeelStep =
+    isActive &&
+    /(klebestreifen|akkuklebestreifen|zuglasche|pull\s*tab|adhesive|isopropyl|kunststoffkarte|plastic\s+card)/i.test(
+      stepText
+    );
 
   // ===================== LAPTOP (e.g. MacBook Pro) =====================
   if (id === 'arch_laptop_bottom_plate') {
@@ -67,7 +84,7 @@ export const ArchetypePartMesh: React.FC<ArchetypePartMeshProps> = ({
               </mesh>
             </group>
           ))}
-        {/* Subtle rear cooling intake groove & side edge retention clips */}
+        {/* Subtle rear cooling intake groove & side edge retention clips (glowing during clip-prying steps!) */}
         {!isGhost && (
           <>
             <mesh position={[0, sy * 0.36, -sz * 0.47]}>
@@ -80,6 +97,42 @@ export const ArchetypePartMesh: React.FC<ArchetypePartMeshProps> = ({
                 <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.28} />
               </mesh>
             ))}
+            {isClipPryStep && (
+              <>
+                {/* Glowing edge-clip markers along left, right & rear sliding-clip rim while bottom case stays visibly in place */}
+                {[-sx * 0.495, sx * 0.495].map((ex, i) => (
+                  <mesh key={`side-clip-${i}`} position={[ex, sy * 0.28, sz * 0.12]}>
+                    <boxGeometry args={[0.16, 0.14, 1.55]} />
+                    <meshStandardMaterial
+                      color="#38bdf8"
+                      emissive="#38bdf8"
+                      emissiveIntensity={0.85}
+                      roughness={0.25}
+                    />
+                  </mesh>
+                ))}
+                {[-sx * 0.32, sx * 0.32].map((rx, i) => (
+                  <mesh key={`rear-clip-${i}`} position={[rx, sy * 0.32, -sz * 0.485]}>
+                    <boxGeometry args={[1.45, 0.14, 0.16]} />
+                    <meshStandardMaterial
+                      color="#f59e0b"
+                      emissive="#f59e0b"
+                      emissiveIntensity={0.75}
+                      roughness={0.25}
+                    />
+                  </mesh>
+                ))}
+                <mesh position={[0, sy * 0.34, sz * 0.485]}>
+                  <boxGeometry args={[2.1, 0.12, 0.16]} />
+                  <meshStandardMaterial
+                    color="#38bdf8"
+                    emissive="#38bdf8"
+                    emissiveIntensity={0.7}
+                    roughness={0.25}
+                  />
+                </mesh>
+              </>
+            )}
           </>
         )}
       </group>
@@ -189,19 +242,111 @@ export const ArchetypePartMesh: React.FC<ArchetypePartMeshProps> = ({
             </mesh>
           ))
         )}
-        {/* White stretch-release adhesive pull tabs along cell edges + central BMU board */}
+        {/* Stretch-release pull-tab adhesive strips protruding from under the battery cells + central BMU rail */}
         {!isGhost && (
           <>
-            {cols.map((cx, i) => (
-              <mesh key={i} position={[cx, sy * 0.47, sz * 0.47]}>
-                <boxGeometry args={[0.72, 0.03, 0.38]} />
-                <meshStandardMaterial color="#f1f5f9" roughness={0.62} />
+            {[-sx * 0.36, -sx * 0.24, -sx * 0.08, sx * 0.08, sx * 0.24, sx * 0.36].map((tx, i) => (
+              <group key={`pull-front-${i}`} position={[tx, -sy * 0.24, sz * 0.51]}>
+                {/* White stretch-release strip */}
+                <mesh>
+                  <boxGeometry args={[0.42, 0.04, 0.58]} />
+                  <meshStandardMaterial
+                    color={isAdhesivePeelStep ? '#38bdf8' : '#e2e8f0'}
+                    emissive={isAdhesivePeelStep ? '#0ea5e9' : '#000000'}
+                    emissiveIntensity={isAdhesivePeelStep ? 0.75 : 0}
+                    roughness={0.55}
+                  />
+                </mesh>
+                {/* Black pull-tab grip tongue at the tip */}
+                <mesh position={[0, 0.03, 0.24]}>
+                  <boxGeometry args={[0.46, 0.05, 0.2]} />
+                  <meshStandardMaterial
+                    color={isAdhesivePeelStep ? '#f59e0b' : '#0f172a'}
+                    emissive={isAdhesivePeelStep ? '#f59e0b' : '#000000'}
+                    emissiveIntensity={isAdhesivePeelStep ? 0.85 : 0}
+                    roughness={0.45}
+                  />
+                </mesh>
+              </group>
+            ))}
+            {/* Trackpad-cavity inner pull-tabs */}
+            {[-sx * 0.14, 0, sx * 0.14].map((tx, i) => (
+              <mesh key={`pull-inner-${i}`} position={[tx, sy * 0.48, sz * 0.02]}>
+                <boxGeometry args={[0.52, 0.035, 0.34]} />
+                <meshStandardMaterial
+                  color={isAdhesivePeelStep ? '#f59e0b' : '#f1f5f9'}
+                  emissive={isAdhesivePeelStep ? '#f59e0b' : '#000000'}
+                  emissiveIntensity={isAdhesivePeelStep ? 0.8 : 0}
+                  roughness={0.55}
+                />
               </mesh>
             ))}
             <mesh position={[0, sy * 0.46, -sz * 0.48]}>
               <boxGeometry args={[3.4, 0.08, 0.55]} />
               <meshStandardMaterial color="#0d1118" roughness={0.44} metalness={0.2} />
             </mesh>
+          </>
+        )}
+      </group>
+    );
+  }
+
+  if (id === 'arch_laptop_battery_bracket') {
+    return (
+      <group>
+        {/* BMU daughterboard & battery power connector housing */}
+        <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
+          <boxGeometry args={[sx, sy, sz]} />
+          <meshStandardMaterial
+            color="#1c2432"
+            metalness={0.55}
+            roughness={0.32}
+            transparent={transparent}
+            opacity={effectiveOpacity}
+          />
+          {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+        </mesh>
+        {!isGhost && (
+          <>
+            {/* Gold-plated screw boss & hinged power contact clip */}
+            <mesh position={[0, sy * 0.58, 0]}>
+              <cylinderGeometry args={[0.24, 0.26, 0.07, 16]} />
+              <meshStandardMaterial color="#eab308" metalness={0.9} roughness={0.22} />
+            </mesh>
+            <mesh position={[-sx * 0.28, sy * 0.55, 0.14]}>
+              <boxGeometry args={[0.62, 0.06, 0.42]} />
+              <meshStandardMaterial color="#d97706" metalness={0.4} roughness={0.35} />
+            </mesh>
+          </>
+        )}
+      </group>
+    );
+  }
+
+  if (id === 'arch_laptop_trackpad_bracket') {
+    return (
+      <group>
+        {/* Machined brushed-steel retainer bracket over trackpad flex connector */}
+        <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
+          <boxGeometry args={[sx, sy, sz]} />
+          <meshStandardMaterial
+            color="#94a3b8"
+            metalness={0.86}
+            roughness={0.24}
+            transparent={transparent}
+            opacity={effectiveOpacity}
+          />
+          {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+        </mesh>
+        {!isGhost && (
+          <>
+            {/* Two recessed Torx T3 screw eyelets */}
+            {[-sx * 0.34, sx * 0.34].map((ex, i) => (
+              <mesh key={i} position={[ex, sy * 0.56, 0]}>
+                <cylinderGeometry args={[0.14, 0.14, 0.04, 14]} />
+                <meshStandardMaterial color="#0f172a" roughness={0.7} />
+              </mesh>
+            ))}
           </>
         )}
       </group>

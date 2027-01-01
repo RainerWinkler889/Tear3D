@@ -8,8 +8,38 @@ import {
 
 export const LAUNCH_CMD_SETTING_KEY = 'local_llm_launch_command';
 
+const LEGACY_INKLING_LAUNCH_CMDS = new Set([
+  '([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 16384 -fa on --jinja --no-reasoning-preserve',
+  '([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 8192 -np 1 -fa on --jinja --reasoning-budget 0 --no-reasoning-preserve',
+]);
+
 export const DEFAULT_INKLING_LAUNCH_CMD =
-  '([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 16384 -fa on --jinja --no-reasoning-preserve';
+  '([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf AtomicChat/Inkling-2-Mini-GGUF:AD-IQ3_S --port 8080 --host 127.0.0.1 -c 8192 -np 1 -fa on --jinja --reasoning-effort none --no-reasoning-preserve';
+
+export const FAST_TEXT_JSON_LAUNCH_CMD =
+  '([ -x /opt/homebrew/bin/llama-server ] && /opt/homebrew/bin/llama-server || llama-server) -hf Qwen/Qwen2.5-3B-Instruct-GGUF:q4_k_m --port 8080 --host 127.0.0.1 -c 8192 -np 1 -fa on --jinja';
+
+export interface LaunchCommandPreset {
+  id: string;
+  labelDe: string;
+  labelEn: string;
+  command: string;
+}
+
+export const LOCAL_AI_LAUNCH_PRESETS: LaunchCommandPreset[] = [
+  {
+    id: 'inkling-vision',
+    labelDe: 'Inkling 2 Mini Vision (Standard)',
+    labelEn: 'Inkling 2 Mini Vision (Default)',
+    command: DEFAULT_INKLING_LAUNCH_CMD,
+  },
+  {
+    id: 'fast-text-json',
+    labelDe: 'Fast Text-JSON (Qwen 3B)',
+    labelEn: 'Fast Text-JSON (Qwen 3B)',
+    command: FAST_TEXT_JSON_LAUNCH_CMD,
+  },
+];
 
 export interface DiscoveredAiModel {
   key: string;
@@ -170,7 +200,14 @@ export function useLocalAiStatus(): LocalAiState {
     void (async () => {
       const saved = await getSetting(LAUNCH_CMD_SETTING_KEY);
       if (alive && saved && saved.trim()) {
-        setLaunchCommand(saved.trim());
+        const trimmed = saved.trim();
+        // Auto-upgrade legacy 16384/4-slot or looping --reasoning-budget 0 defaults to --reasoning-effort none
+        if (LEGACY_INKLING_LAUNCH_CMDS.has(trimmed)) {
+          setLaunchCommand(DEFAULT_INKLING_LAUNCH_CMD);
+          await setSetting(LAUNCH_CMD_SETTING_KEY, DEFAULT_INKLING_LAUNCH_CMD);
+        } else {
+          setLaunchCommand(trimmed);
+        }
       }
       if (alive) {
         await refresh();

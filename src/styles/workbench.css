@@ -1926,3 +1926,109 @@ textarea {
   background: linear-gradient(90deg, #0284c7, #38bdf8);
   transition: width 220ms ease;
 }
+
+.ai-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sample-chip.active {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+
+.ref-photo-header-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vision-refine-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.vision-refine-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: var(--accent-cyan);
+}
+
+.vision-refine-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.vision-inline-status {
+  font-size: 10.5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+}
+
+.vision-inline-status.ok {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  color: #bbf7d0;
+}
+
+.vision-inline-status.fallback {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.import-diagnostic-toast {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.import-diagnostic-toast.ok {
+  background: rgba(15, 36, 26, 0.94);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: #bbf7d0;
+}
+
+.import-diagnostic-toast.fallback {
+  background: rgba(38, 28, 12, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.import-diagnostic-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+  opacity: 0.8;
+}
+
+.import-diagnostic-close:hover {
+  opacity: 1;
+}

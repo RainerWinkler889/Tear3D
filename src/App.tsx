@@ -54,6 +54,7 @@ export const App: React.FC = () => {
   const [cameraResetNonce, setCameraResetNonce] = useState<number>(0);
   const [screwStates, setScrewStates] = useState<Record<string, ScrewStatus>>({});
   const [ribbonStates, setRibbonStates] = useState<Record<string, RibbonStatus>>({});
+  const [importBanner, setImportBanner] = useState<{ text: string; isFallback: boolean } | null>(null);
   const localAi = useLocalAiStatus();
 
   const t = UI_STRINGS[locale];
@@ -186,7 +187,7 @@ export const App: React.FC = () => {
     void saveGuide(updated);
   }, []);
 
-  const handleImportGuide = useCallback((guide: RepairGuide) => {
+  const handleImportGuide = useCallback((guide: RepairGuide, diagnostic?: string) => {
     setGuides((prev) => [guide, ...prev.filter((g) => g.id !== guide.id)]);
     void saveGuide(guide);
     setActiveGuideId(guide.id);
@@ -196,6 +197,12 @@ export const App: React.FC = () => {
     setRibbonStates({});
     setSelected(null);
     setCameraResetNonce((n) => n + 1);
+    if (diagnostic) {
+      setImportBanner({
+        text: diagnostic,
+        isFallback: /fallback|offline/i.test(diagnostic),
+      });
+    }
   }, []);
 
   const handleDeleteGuide = useCallback(
@@ -412,6 +419,19 @@ export const App: React.FC = () => {
         />
 
         <main className="center-stage">
+          {importBanner && (
+            <div className={`import-diagnostic-toast ${importBanner.isFallback ? 'fallback' : 'ok'}`}>
+              <span>{importBanner.text}</span>
+              <button
+                type="button"
+                className="import-diagnostic-close"
+                onClick={() => setImportBanner(null)}
+                aria-label="Close diagnostic"
+              >
+                ×
+              </button>
+            </div>
+          )}
           <Viewport3D
             guide={activeGuide}
             activeStep={activeStep}
@@ -461,6 +481,7 @@ export const App: React.FC = () => {
           guide={activeGuide}
           activeStep={activeStep}
           locale={locale}
+          localAi={localAi}
           displayPosition={safePosition}
           totalSteps={orderedSteps.length}
           reassemblyMode={reassemblyMode}
@@ -478,6 +499,7 @@ export const App: React.FC = () => {
           onFocusPart={(id) => setSelected({ type: 'part', id })}
           onFocusScrew={(id) => setSelected({ type: 'screw', id })}
           onToggleEditMode={() => setEditMode((v) => !v)}
+          onUpdateGuide={persistGuideUpdate}
         />
       </div>
 

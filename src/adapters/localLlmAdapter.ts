@@ -9,15 +9,23 @@ import {
 } from '../types/repair';
 import {
   applyDeterministicSpatialLayout,
+  canRemovePartAtStep,
+  classifyStepAction,
   DeviceArchetype,
+  extractScrewSpecFromStep,
   getArchetypeDimensions,
+  placeScrewsByGroups,
+  resolveArchetypePartId,
+  ScrewGroupSpec,
+  ScrewZone,
+  StepActionType,
 } from '../utils/deviceArchetypes';
 import { normalizeImportedGuide } from './index';
 import {
-  buildStage1UserPrompt,
-  buildStage2UserPrompt,
-  STAGE1_SYSTEM_PROMPT,
-  STAGE2_SYSTEM_PROMPT,
+  buildGlobalTimelineUserPrompt,
+  buildSingleStepVisionUserPrompt,
+  GLOBAL_TIMELINE_SYSTEM_PROMPT,
+  SINGLE_STEP_VISION_SYSTEM_PROMPT,
 } from './prompts';
 
 export interface LocalLlmConfig {
@@ -37,26 +45,49 @@ const VALID_ARCHETYPES = new Set<DeviceArchetype>([
   'generic_electronics',
 ]);
 
+const VALID_ZONES = new Set<ScrewZone>([
+  'back_edge',
+  'front_edge',
+  'left_edge',
+  'right_edge',
+  'center_board',
+  'battery_connector',
+  'trackpad_bracket',
+  'corners',
+]);
+
+const VALID_ACTIONS = new Set<StepActionType>([
+  'unscrew',
+  'pry_clips',
+  'unplug_cable',
+  'remove_bracket',
+  'peel_adhesive',
+  'lift_part',
+  'flip_device',
+  'info_only',
+]);
+
 /**
  * Strips `<think>...</think>` blocks (including unclosed reasoning prefixes),
  * strips markdown code fences, extracts the outermost balanced JSON object/array,
  * and repairs minor trailing-comma formatting glitches common in local GGUF models.
  */
-export function extractCleanJsonString(raw: string): string {
+export function extractCleanJsonString(raw: string): { text: string; seemsTruncated: boolean } {
   let text = raw || '';
-  // Remove complete <think>...</think> blocks (case-insensitive)
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  // If model emitted an unclosed <think> before starting JSON, strip up to first `{`
   if (/<think>/i.test(text)) {
     const braceIdx = text.indexOf('{');
-    if (braceIdx >= 0) text = text.slice(braceIdx);
+    if (braceIdx >= 0) {
+      text = text.slice(braceIdx);
+    } else {
+      return { text: '', seemsTruncated: true };
+    }
   }
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
     text = fenced[1].trim();
   }
 
-  // Find outermost balanced JSON object or array
   const startObj = text.indexOf('{');
   const startArr = text.indexOf('[');
   let start = -1;
@@ -70,6 +101,7 @@ export function extractCleanJsonString(raw: string): string {
     closeCh = ']';
   }
 
+  let closed = false;
   if (start >= 0) {
     let depth = 0;
     let inStr = false;
@@ -93,6 +125,7 @@ export function extractCleanJsonString(raw: string): string {
           depth--;
           if (depth === 0) {
             text = text.slice(start, i + 1);
+            closed = true;
             break;
           }
         }
@@ -100,39 +133,44 @@ export function extractCleanJsonString(raw: string): string {
     }
   }
 
-  // Repair trailing commas before } or ]
-  return text.replace(/,\s*([}\]])/g, '$1').trim();
+  const cleaned = text.replace(/,\s*([}\]])/g, '$1').trim();
+  const seemsTruncated = start >= 0 && !closed;
+  return { text: cleaned, seemsTruncated };
 }
 
-export function parseLlmJsonSafely<T>(rawContent: string, reasoningContent?: string): T | null {
+export function parseLlmJsonSafely<T>(
+  rawContent: string,
+  reasoningContent?: string
+): { data: T | null; seemsTruncated: boolean } {
   const candidates = [rawContent, reasoningContent].filter(
     (x): x is string => typeof x === 'string' && x.trim().length > 0
   );
+  let sawTruncation = false;
   for (const cand of candidates) {
-    const cleaned = extractCleanJsonString(cand);
+    const { text: cleaned, seemsTruncated } = extractCleanJsonString(cand);
+    if (seemsTruncated) sawTruncation = true;
     if (!cleaned) continue;
     try {
-      return JSON.parse(cleaned) as T;
+      return { data: JSON.parse(cleaned) as T, seemsTruncated: false };
     } catch {
-      // Attempt single-line control-char cleanup fallback
       try {
         const sanitized = cleaned.replace(/[\u0000-\u0019]+/g, ' ');
-        return JSON.parse(sanitized) as T;
+        return { data: JSON.parse(sanitized) as T, seemsTruncated: false };
       } catch {
         // try next candidate
       }
     }
   }
-  return null;
+  return { data: null, seemsTruncated: sawTruncation };
 }
 
 /**
  * Downloads an image URL via the CORS-free Rust bridge and downscales it via Canvas
- * to <= maxDim (default 768px) JPEG so it stays comfortably inside llama-server's 1024 image-token budget.
+ * to <= maxDim (default 512px) JPEG for fast single-step Vision refinement.
  */
 export async function fetchAndDownscaleImageForVision(
   url: string,
-  maxDim = 768
+  maxDim = 512
 ): Promise<string | null> {
   try {
     const dataUrl = await fetchImageBase64(url);
@@ -162,7 +200,7 @@ export async function fetchAndDownscaleImageForVision(
             return;
           }
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
+          resolve(canvas.toDataURL('image/jpeg', 0.78));
         } catch {
           resolve(dataUrl);
         }
@@ -175,478 +213,817 @@ export async function fetchAndDownscaleImageForVision(
   }
 }
 
-async function callVisionLlmJson<T>(params: {
+export interface LlmJsonCallResult<T> {
+  data: T | null;
+  elapsedMs: number;
+  truncated: boolean;
+  finishReason?: string;
+  errorReason?: 'aborted' | 'timeout' | 'http_error' | 'truncated_json' | 'invalid_json' | 'network_error';
+  httpStatus?: number;
+}
+
+/**
+ * Unified JSON LLM caller with 0-thinking overrides (`chat_template_kwargs.enable_thinking=false`,
+ * `reasoning_effort="none"`), `temperature=0.1`, `response_format={ type: "json_object" }`,
+ * `max_tokens=4096` safety ceiling, and clean HTTP 400 fallback if a server rejects extra params.
+ */
+async function callLlmJson<T>(params: {
   model: DiscoveredAiModel;
   systemPrompt: string;
   userText: string;
-  images?: string[]; // data:image/jpeg;base64,...
+  images?: string[];
   signal?: AbortSignal;
   maxTokens?: number;
-}): Promise<T | null> {
-  if (params.signal?.aborted) return null;
+  timeoutSecs?: number;
+}): Promise<LlmJsonCallResult<T>> {
+  const startedAt = Date.now();
+  if (params.signal?.aborted) {
+    return { data: null, elapsedMs: 0, truncated: false, errorReason: 'aborted' };
+  }
 
   const imgs = (params.images ?? []).filter(Boolean);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  let bodyObj: Record<string, unknown>;
+  const maxTokens = params.maxTokens ?? 4096;
+  const timeoutSecs = params.timeoutSecs ?? 60;
 
-  if (params.model.provider === 'ollama') {
-    const bareBase64s = imgs.map((d) => d.replace(/^data:image\/[^;]+;base64,/, ''));
-    bodyObj = {
-      model: params.model.id,
-      stream: false,
-      format: 'json',
-      options: { temperature: 0.1, num_predict: params.maxTokens ?? 1400 },
-      messages: [
-        { role: 'system', content: params.systemPrompt },
-        {
-          role: 'user',
-          content: params.userText,
-          ...(bareBase64s.length > 0 && params.model.supportsVision ? { images: bareBase64s } : {}),
-        },
-      ],
-    };
-  } else {
-    // llama-server / OpenAI-compatible Vision payload
+  const buildPayloads = (): Record<string, unknown>[] => {
+    if (params.model.provider === 'ollama') {
+      const bareBase64s = imgs.map((d) => d.replace(/^data:image\/[^;]+;base64,/, ''));
+      const userMsg: Record<string, unknown> = {
+        role: 'user',
+        content: params.userText,
+        ...(bareBase64s.length > 0 && params.model.supportsVision ? { images: bareBase64s } : {}),
+      };
+      const base = {
+        model: params.model.id,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.1, num_predict: maxTokens },
+        messages: [
+          { role: 'system', content: params.systemPrompt },
+          userMsg,
+        ],
+      };
+      return [{ ...base, think: false }, base];
+    }
+
     const userContent: unknown =
       imgs.length > 0 && params.model.supportsVision
         ? [
             { type: 'text', text: params.userText },
-            ...imgs.map((url) => ({
-              type: 'image_url',
-              image_url: { url },
-            })),
+            ...imgs.map((url) => ({ type: 'image_url', image_url: { url } })),
           ]
         : params.userText;
 
-    bodyObj = {
-      model: params.model.id,
-      temperature: 0.1,
-      max_tokens: params.maxTokens ?? 1600,
-      messages: [
-        { role: 'system', content: params.systemPrompt },
-        { role: 'user', content: userContent },
-      ],
+    const baseMessages = [
+      { role: 'system', content: params.systemPrompt },
+      { role: 'user', content: userContent },
+    ];
+
+    return [
+      // Attempt 1: Full fast-JSON + zero-thinking payload (covers both Qwen/DeepSeek enable_thinking and Inkling reasoning_effort)
+      {
+        model: params.model.id,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: false, reasoning_effort: 'none' },
+        reasoning_effort: 'none',
+        response_format: { type: 'json_object' },
+        messages: baseMessages,
+      },
+      // Attempt 2: Fallback without reasoning_effort / chat_template_kwargs if server rejects HTTP 400
+      {
+        model: params.model.id,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+        messages: baseMessages,
+      },
+      // Attempt 3: Bare OpenAI-compatible payload
+      {
+        model: params.model.id,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        messages: baseMessages,
+      },
+    ];
+  };
+
+  const payloads = buildPayloads();
+  let lastResp: { status: number; body: string } | null = null;
+
+  try {
+    for (let i = 0; i < payloads.length; i++) {
+      if (params.signal?.aborted) {
+        return {
+          data: null,
+          elapsedMs: Date.now() - startedAt,
+          truncated: false,
+          errorReason: 'aborted',
+        };
+      }
+      const resp = await smartFetch(params.model.chatEndpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payloads[i]),
+        timeoutSecs,
+        signal: params.signal,
+      });
+      lastResp = resp;
+      if (resp.status >= 200 && resp.status < 300) {
+        break;
+      }
+      // Only auto-retry on HTTP 400 / 422 parameter-rejection errors
+      if (resp.status !== 400 && resp.status !== 422) {
+        return {
+          data: null,
+          elapsedMs: Date.now() - startedAt,
+          truncated: false,
+          errorReason: 'http_error',
+          httpStatus: resp.status,
+        };
+      }
+    }
+  } catch (err) {
+    const userAborted = Boolean(params.signal?.aborted);
+    const isTimeout =
+      !userAborted &&
+      ((err instanceof Error && (err.name === 'AbortError' || /timeout|timed out/i.test(err.message))) ||
+        String(err).includes('REQUEST_TIMEOUT'));
+    return {
+      data: null,
+      elapsedMs: Date.now() - startedAt,
+      truncated: false,
+      errorReason: userAborted ? 'aborted' : isTimeout ? 'timeout' : 'network_error',
     };
   }
 
-  const resp = await smartFetch(params.model.chatEndpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(bodyObj),
-    timeoutSecs: 75,
-    signal: params.signal,
-  });
-
-  if (params.signal?.aborted) return null;
-  if (resp.status < 200 || resp.status >= 300) {
-    return null;
+  const elapsedMs = Date.now() - startedAt;
+  if (!lastResp || lastResp.status < 200 || lastResp.status >= 300) {
+    return {
+      data: null,
+      elapsedMs,
+      truncated: false,
+      errorReason: 'http_error',
+      httpStatus: lastResp?.status,
+    };
   }
 
-  const parsedResp = JSON.parse(resp.body) as {
-    message?: { content?: string; thinking?: string };
-    response?: string;
-    choices?: { message?: { content?: string; reasoning_content?: string } }[];
-  };
+  try {
+    const parsedResp = JSON.parse(lastResp.body) as {
+      message?: { content?: string; thinking?: string };
+      response?: string;
+      done_reason?: string;
+      choices?: {
+        finish_reason?: string;
+        message?: { content?: string; reasoning_content?: string };
+      }[];
+    };
 
-  const content =
-    params.model.provider === 'ollama'
-      ? parsedResp.message?.content ?? parsedResp.response ?? ''
-      : parsedResp.choices?.[0]?.message?.content ?? '';
-  const reasoning =
-    params.model.provider === 'ollama'
-      ? parsedResp.message?.thinking
-      : parsedResp.choices?.[0]?.message?.reasoning_content;
+    const finishReason =
+      params.model.provider === 'ollama'
+        ? parsedResp.done_reason
+        : parsedResp.choices?.[0]?.finish_reason;
+    const content =
+      params.model.provider === 'ollama'
+        ? parsedResp.message?.content ?? parsedResp.response ?? ''
+        : parsedResp.choices?.[0]?.message?.content ?? '';
+    const reasoning =
+      params.model.provider === 'ollama'
+        ? parsedResp.message?.thinking
+        : parsedResp.choices?.[0]?.message?.reasoning_content;
 
-  return parseLlmJsonSafely<T>(content, reasoning);
+    const { data, seemsTruncated } = parseLlmJsonSafely<T>(content, reasoning);
+    const truncated = finishReason === 'length' || (!data && seemsTruncated);
+
+    if (!data) {
+      return {
+        data: null,
+        elapsedMs,
+        truncated,
+        finishReason,
+        errorReason: truncated ? 'truncated_json' : 'invalid_json',
+      };
+    }
+
+    return { data, elapsedMs, truncated: false, finishReason };
+  } catch {
+    return {
+      data: null,
+      elapsedMs,
+      truncated: false,
+      errorReason: 'invalid_json',
+    };
+  }
 }
 
-interface Stage1BlueprintResult {
-  archetype?: string;
-  chassisColor?: string;
-  aspectRatio?: number;
-  layers?: {
-    partId?: string;
-    removedAtStep?: number;
-    hingeAngleDeg?: number;
-    slideZ?: number;
-  }[];
-}
+type CompactScrewGroupTuple = [number, number?, string?, string?];
 
-interface Stage2StepItem {
-  stepIndex?: number;
-  viewSide?: 'back' | 'front' | 'inside';
-  actionType?:
-    | 'unscrew'
-    | 'pry'
-    | 'unplug_cable'
-    | 'lift_part'
-    | 'fold_open'
-    | 'flip_device'
-    | 'adhesive';
-  targetPartIds?: string[];
-  screws?: {
-    u?: number;
-    v?: number;
+interface GlobalTimelineStepPlan {
+  stepNumber?: number;
+  n?: number;
+  actionType?: string;
+  a?: string;
+  targetPartId?: string;
+  p?: string;
+  exactScrewCount?: number;
+  s?: number;
+  screwGroups?: {
+    count?: number;
     lengthMm?: number;
     driver?: string;
-    color?: string;
+    zone?: string;
   }[];
-  connectors?: { u?: number; v?: number; label?: string }[];
-  pryPoints?: { u?: number; v?: number; label?: string }[];
+  g?: (
+    | CompactScrewGroupTuple
+    | { count?: number; lengthMm?: number; driver?: string; zone?: string }
+  )[];
+  connectorZone?: string;
+  c?: string;
   titleDe?: string;
-  instructionsDe?: string[];
 }
 
-interface Stage2BatchResult {
-  steps?: Stage2StepItem[];
+interface GlobalTimelinePlan {
+  archetype?: string;
+  chassisColor?: string;
+  partSchedule?: Record<string, number | null | undefined>;
+  steps?: GlobalTimelineStepPlan[];
 }
 
-export interface VisionEnhanceProgress {
-  stage: 'stage1' | 'stage2';
+export interface GlobalPlanProgress {
+  stage: 'fetching' | 'planning';
   message: string;
   completed: number;
   total: number;
 }
 
+export interface GlobalPlanResult {
+  guide: RepairGuide;
+  status: 'ok' | 'fallback' | 'cancelled';
+  diagnostic: string;
+  elapsedMs: number;
+}
+
+function formatSeconds(ms: number): string {
+  const s = ms / 1000;
+  return s >= 10 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
+}
+
 /**
- * 2-Stage Vision-LLM 3D Spatial Pipeline (optimized for Inkling 2 Mini / llama-server 16K context).
- * Enhances a deterministically laid-out RepairGuide with real photo-derived 3D archetype,
- * chassis color, normalized [u, v] screw/connector/pry coordinates, animations, and optional DE translation.
- * Safely falls back per-step on parse errors or user cancellation without ever aborting the import.
+ * Fast 1-pass Global-Timeline LLM planner (text-only, single request for the entire guide!).
+ * - Completes in ~10-30s instead of 25-minute 28-photo loops.
+ * - Strictly enforces physical-causality removal guardrails (`canRemovePartAtStep`) and
+ *   NEVER merges/duplicates screws (cleanly replaces step screws when valid).
+ * - Reports explicit diagnostics ("Globaler 3D-Plan: OK (14s)" vs "Fallback aktiv (JSON abgeschnitten)").
  */
-export async function enhanceGuideWithVisionLlm(
+export async function enhanceGuideWithGlobalTimelineLlm(
   baseGuide: RepairGuide,
   model: DiscoveredAiModel,
   options: {
     translateToGerman: boolean;
     locale: 'de' | 'en';
     signal?: AbortSignal;
-    onProgress?: (p: VisionEnhanceProgress) => void;
+    onProgress?: (p: GlobalPlanProgress) => void;
   }
-): Promise<{ guide: RepairGuide; enhancedSteps: number; cancelled: boolean }> {
+): Promise<GlobalPlanResult> {
   const isDe = options.locale === 'de';
-  let workingGuide = baseGuide;
-  const totalSteps = workingGuide.steps.length;
+  const totalSteps = baseGuide.steps.length;
 
   options.onProgress?.({
-    stage: 'stage1',
-    message: isDe ? 'KI analysiert Gerät & 3D-Bauplan…' : 'AI analyzing device & 3D blueprint…',
-    completed: 0,
-    total: totalSteps + 1,
+    stage: 'planning',
+    message: isDe
+      ? `KI erstellt globalen 3D-Zeitplan (${totalSteps} Schritte, 1 Durchlauf)…`
+      : `AI generating global 3D timeline (${totalSteps} steps, 1 fast pass)…`,
+    completed: 1,
+    total: 2,
   });
 
-  // --- STAGE 1: Device Blueprint + 1–2 Key Overview Photos ---
-  let chosenArchetype: DeviceArchetype = 'generic_electronics';
+  const prompt = buildGlobalTimelineUserPrompt({
+    title: baseGuide.title,
+    deviceName: baseGuide.device.name,
+    tools: Array.from(new Set(baseGuide.steps.flatMap((s) => s.tools))),
+    translateToGerman: options.translateToGerman,
+    steps: baseGuide.steps.map((s, idx) => ({
+      stepNumber: idx + 1,
+      title: s.title,
+      instructions: s.instructions,
+    })),
+  });
+
+  const callRes = await callLlmJson<GlobalTimelinePlan>({
+    model,
+    systemPrompt: GLOBAL_TIMELINE_SYSTEM_PROMPT,
+    userText: prompt,
+    signal: options.signal,
+    maxTokens: 4096,
+    timeoutSecs: 55,
+  });
+
+  if (callRes.errorReason === 'aborted' || options.signal?.aborted) {
+    const diag = isDe
+      ? 'Fallback aktiv (KI abgebrochen)'
+      : 'Fallback active (AI cancelled)';
+    return {
+      guide: attachDiagnosticSource(baseGuide, model.displayName, diag),
+      status: 'cancelled',
+      diagnostic: diag,
+      elapsedMs: callRes.elapsedMs,
+    };
+  }
+
+  if (!callRes.data) {
+    const reasonDe =
+      callRes.errorReason === 'truncated_json'
+        ? 'JSON abgeschnitten'
+        : callRes.errorReason === 'timeout'
+          ? 'Timeout 55s'
+          : callRes.errorReason === 'http_error'
+            ? `Server HTTP ${callRes.httpStatus ?? 'Fehler'}`
+            : callRes.errorReason === 'network_error'
+              ? 'Server nicht erreichbar'
+              : 'Ungültiges JSON';
+    const reasonEn =
+      callRes.errorReason === 'truncated_json'
+        ? 'JSON truncated'
+        : callRes.errorReason === 'timeout'
+          ? 'Timeout 55s'
+          : callRes.errorReason === 'http_error'
+            ? `Server HTTP ${callRes.httpStatus ?? 'error'}`
+            : callRes.errorReason === 'network_error'
+              ? 'Server unreachable'
+              : 'Invalid JSON';
+    const diag = isDe
+      ? `Fallback aktiv (${reasonDe})`
+      : `Fallback active (${reasonEn})`;
+    return {
+      guide: attachDiagnosticSource(baseGuide, model.displayName, diag),
+      status: 'fallback',
+      diagnostic: diag,
+      elapsedMs: callRes.elapsedMs,
+    };
+  }
+
+  const plan = callRes.data;
+
+  // 1) Rebuild clean parametric archetype using LLM's archetype & chassis color
+  let chosenArchetype: DeviceArchetype | undefined;
+  if (plan.archetype && VALID_ARCHETYPES.has(plan.archetype as DeviceArchetype)) {
+    chosenArchetype = plan.archetype as DeviceArchetype;
+  }
+  const validHex =
+    typeof plan.chassisColor === 'string' && /^#[0-9a-f]{6}$/i.test(plan.chassisColor.trim())
+      ? plan.chassisColor.trim()
+      : undefined;
+
+  let workingGuide = applyDeterministicSpatialLayout(baseGuide, chosenArchetype, {
+    chassisColor: validHex,
+    locale: options.translateToGerman ? 'de' : options.locale,
+  });
+
   const noteArchMatch = workingGuide.device.notes?.match(/\[Archetype:\s*([a-z_]+)\]/i);
-  if (noteArchMatch && VALID_ARCHETYPES.has(noteArchMatch[1] as DeviceArchetype)) {
-    chosenArchetype = noteArchMatch[1] as DeviceArchetype;
-  }
-  let chosenAspectRatio: number | undefined;
+  const effectiveArchetype: DeviceArchetype =
+    chosenArchetype ??
+    (noteArchMatch && VALID_ARCHETYPES.has(noteArchMatch[1] as DeviceArchetype)
+      ? (noteArchMatch[1] as DeviceArchetype)
+      : 'generic_electronics');
+  const dims = getArchetypeDimensions(effectiveArchetype);
 
-  try {
-    const overviewUrls: string[] = [];
-    if (workingGuide.steps[0]?.referenceImageUrl) {
-      overviewUrls.push(workingGuide.steps[0].referenceImageUrl);
-    }
-    const midIdx = Math.min(workingGuide.steps.length - 1, Math.max(1, Math.floor(workingGuide.steps.length / 2)));
-    if (workingGuide.steps[midIdx]?.referenceImageUrl && workingGuide.steps[midIdx].referenceImageUrl !== overviewUrls[0]) {
-      overviewUrls.push(workingGuide.steps[midIdx].referenceImageUrl!);
-    }
+  // 2) Validate & apply partSchedule with strict physical-causality guardrails
+  const scheduleOverrides = new Map<string, number>();
+  if (plan.partSchedule && typeof plan.partSchedule === 'object') {
+    for (const [canonKey, rawStep] of Object.entries(plan.partSchedule)) {
+      const partId = resolveArchetypePartId(workingGuide.parts, canonKey);
+      if (!partId) continue;
+      const part = workingGuide.parts.find((p) => p.id === partId);
+      if (!part || (part.layer ?? 0) <= 1) continue;
 
-    const overviewImgs = (
-      await Promise.all(overviewUrls.map((u) => fetchAndDownscaleImageForVision(u, 640)))
-    ).filter((x): x is string => Boolean(x));
-
-    const stage1Prompt = buildStage1UserPrompt({
-      title: workingGuide.title,
-      deviceName: workingGuide.device.name,
-      tools: Array.from(new Set(workingGuide.steps.flatMap((s) => s.tools))),
-      stepTitles: workingGuide.steps.map((s) => s.title),
-    });
-
-    const stage1 = await callVisionLlmJson<Stage1BlueprintResult>({
-      model,
-      systemPrompt: STAGE1_SYSTEM_PROMPT,
-      userText: stage1Prompt,
-      images: overviewImgs,
-      signal: options.signal,
-      maxTokens: 900,
-    });
-
-    if (stage1) {
-      if (stage1.archetype && VALID_ARCHETYPES.has(stage1.archetype as DeviceArchetype)) {
-        chosenArchetype = stage1.archetype as DeviceArchetype;
-      }
-      const validHex =
-        typeof stage1.chassisColor === 'string' && /^#[0-9a-f]{6}$/i.test(stage1.chassisColor.trim())
-          ? stage1.chassisColor.trim()
-          : undefined;
-      if (typeof stage1.aspectRatio === 'number' && stage1.aspectRatio > 0.35 && stage1.aspectRatio < 2.4) {
-        chosenAspectRatio = stage1.aspectRatio;
-      }
-
-      // Rebuild clean parametric archetype with Stage 1 blueprint choices
-      workingGuide = applyDeterministicSpatialLayout(workingGuide, chosenArchetype, {
-        chassisColor: validHex,
-        aspectRatio: chosenAspectRatio,
-        locale: options.translateToGerman ? 'de' : options.locale,
-      });
-
-      // Apply Stage 1 layer removal timings & animations where valid
-      if (Array.isArray(stage1.layers)) {
-        const layerMap = new Map(stage1.layers.filter((l) => l.partId).map((l) => [l.partId!, l]));
-        workingGuide = {
-          ...workingGuide,
-          parts: workingGuide.parts.map((p) => {
-            const spec = layerMap.get(p.id);
-            if (!spec) return p;
-            const remStep =
-              typeof spec.removedAtStep === 'number' && spec.removedAtStep >= 1 && spec.removedAtStep <= totalSteps
-                ? Math.round(spec.removedAtStep)
-                : p.removedAtStep;
-            return {
-              ...p,
-              removedAtStep: (p.layer ?? 0) <= 1 ? 99 : remStep,
-              ...(typeof spec.hingeAngleDeg === 'number' && Math.abs(spec.hingeAngleDeg) >= 15
-                ? {
-                    hingePivot: [0, 0, -p.size[2] * 0.48] as Vec3,
-                    hingeAxis: 'x' as const,
-                    hingeAngleDeg: Math.max(-120, Math.min(120, spec.hingeAngleDeg)),
-                  }
-                : {}),
-              ...(typeof spec.slideZ === 'number' && Math.abs(spec.slideZ) >= 0.3
-                ? { slideVector: [0, 0.1, Math.max(-3, Math.min(3, spec.slideZ))] as Vec3 }
-                : {}),
-            };
-          }),
-        };
+      if (typeof rawStep === 'number' && Number.isFinite(rawStep) && rawStep >= 1 && rawStep <= totalSteps) {
+        const stepNum = Math.round(rawStep);
+        const stepObj = workingGuide.steps[stepNum - 1];
+        if (
+          stepObj &&
+          canRemovePartAtStep({
+            part,
+            stepTitle: stepObj.title,
+            stepInstructions: stepObj.instructions,
+            stepNum,
+            totalSteps,
+            guideTitle: workingGuide.title,
+          })
+        ) {
+          scheduleOverrides.set(partId, stepNum);
+        }
       }
     }
-  } catch {
-    // Stage 1 fallback: keep deterministic layout cleanly
   }
 
-  if (options.signal?.aborted) {
-    return { guide: workingGuide, enhancedSteps: 0, cancelled: true };
+  const finalParts = workingGuide.parts.map((p) => {
+    if ((p.layer ?? 0) <= 1) return { ...p, removedAtStep: 99 };
+    const llmStep = scheduleOverrides.get(p.id);
+    if (typeof llmStep === 'number') {
+      return { ...p, removedAtStep: llmStep };
+    }
+    return p;
+  });
+
+  // 3) Apply step-level plan with STRICT SCREW REPLACEMENT (never merge/double-add!)
+  const stepPlanByNumber = new Map<number, GlobalTimelineStepPlan>();
+  if (Array.isArray(plan.steps)) {
+    for (const item of plan.steps) {
+      const sNum = typeof item.stepNumber === 'number' ? item.stepNumber : item.n;
+      if (typeof sNum === 'number' && sNum >= 1 && sNum <= totalSteps) {
+        stepPlanByNumber.set(Math.round(sNum), item);
+      }
+    }
   }
 
-  // --- STAGE 2: Step-by-Step Vision + Spatial Mapping (batches of 2 steps) ---
-  const dims = getArchetypeDimensions(chosenArchetype, chosenAspectRatio);
-  const validPartIds = new Set(workingGuide.parts.map((p) => p.id));
-  const partListIds = workingGuide.parts.map((p) => p.id);
-  const updatedSteps = [...workingGuide.steps];
+  const replacedStepIds = new Set<string>();
+  const llmScrews: RepairScrew[] = [];
   const updatedHotspots: HotspotPin[] = [...(workingGuide.hotspots ?? [])];
-  const replacedStepScrewIds = new Set<string>();
-  const newVisionScrews: RepairScrew[] = [];
-  let enhancedSteps = 0;
 
-  const BATCH_SIZE = 2;
-  for (let start = 0; start < totalSteps; start += BATCH_SIZE) {
-    if (options.signal?.aborted) {
-      break;
+  const updatedSteps = workingGuide.steps.map((curStep, idx) => {
+    const stepNum = idx + 1;
+    const sp = stepPlanByNumber.get(stepNum);
+    if (!sp) return curStep;
+
+    const rawTarget = sp.targetPartId ?? sp.p;
+    const resolvedTarget = resolveArchetypePartId(finalParts, rawTarget);
+    const finalTargets = resolvedTarget ? [resolvedTarget] : curStep.targetIds;
+    const primaryPart = finalParts.find((p) => p.id === finalTargets[0]) ?? finalParts[0];
+    const partTopY = primaryPart.position[1] + primaryPart.size[1] * 0.5;
+
+    // Strict screw count authority: cross-check deterministic text parser so LLM never invents phantom screws or double-counts
+    const textSpec = extractScrewSpecFromStep(curStep.title, curStep.instructions);
+    let stepScrewIds = curStep.screwIds ?? [];
+    const rawExactCount = typeof sp.exactScrewCount === 'number' ? sp.exactScrewCount : sp.s;
+
+    if (typeof rawExactCount === 'number' && Number.isFinite(rawExactCount)) {
+      const requestedCount = Math.max(0, Math.min(16, Math.round(rawExactCount)));
+
+      // If text explicitly has 0 screws (e.g. clip or cable step) -> enforce 0 screws cleanly!
+      if (requestedCount === 0 || textSpec.totalCount === 0) {
+        replacedStepIds.add(curStep.id);
+        stepScrewIds = [];
+      } else {
+        const authoritativeCount =
+          textSpec.totalCount > 0 && requestedCount !== textSpec.totalCount
+            ? textSpec.totalCount
+            : requestedCount;
+
+        const sourceGroups = Array.isArray(sp.screwGroups)
+          ? sp.screwGroups
+          : Array.isArray(sp.g)
+            ? sp.g
+            : [];
+
+        const rawGroups: ScrewGroupSpec[] = sourceGroups
+          .map((g): ScrewGroupSpec | null => {
+            if (Array.isArray(g)) {
+              const cnt = typeof g[0] === 'number' ? Math.round(g[0]) : 0;
+              if (cnt <= 0) return null;
+              const len = typeof g[1] === 'number' && g[1] > 0.4 && g[1] < 35 ? g[1] : textSpec.groups[0]?.lengthMm;
+              const zoneRaw = typeof g[2] === 'string' ? g[2] : undefined;
+              const driverRaw = typeof g[3] === 'string' ? g[3] : textSpec.driver;
+              return {
+                count: cnt,
+                lengthMm: len,
+                driver: driverRaw,
+                zone: zoneRaw && VALID_ZONES.has(zoneRaw as ScrewZone) ? (zoneRaw as ScrewZone) : undefined,
+              };
+            }
+            if (g && typeof g === 'object' && typeof g.count === 'number' && g.count > 0) {
+              return {
+                count: Math.round(g.count),
+                lengthMm:
+                  typeof g.lengthMm === 'number' && g.lengthMm > 0.4 && g.lengthMm < 35
+                    ? g.lengthMm
+                    : textSpec.groups[0]?.lengthMm,
+                driver: g.driver || textSpec.driver,
+                zone:
+                  typeof g.zone === 'string' && VALID_ZONES.has(g.zone as ScrewZone)
+                    ? (g.zone as ScrewZone)
+                    : undefined,
+              };
+            }
+            return null;
+          })
+          .filter((x): x is ScrewGroupSpec => x !== null);
+
+        const groupSum = rawGroups.reduce((acc, g) => acc + g.count, 0);
+        const groupsToUse: ScrewGroupSpec[] =
+          rawGroups.length > 0 && groupSum === authoritativeCount
+            ? rawGroups
+            : textSpec.groups.length > 0
+              ? textSpec.groups.map((tg, gIdx) => ({
+                  ...tg,
+                  zone: rawGroups[gIdx]?.zone ?? tg.zone,
+                }))
+              : [{ count: authoritativeCount, driver: textSpec.driver }];
+
+        replacedStepIds.add(curStep.id);
+        const generated = placeScrewsByGroups({
+          groups: groupsToUse,
+          stepId: curStep.id,
+          stepIndex: idx,
+          dims,
+          partTopY,
+          targetPartId: primaryPart.id,
+          stepText: `${curStep.title} ${curStep.instructions.join(' ')}`,
+          defaultDriver: textSpec.driver,
+          idPrefix: 'llmscr',
+        });
+        llmScrews.push(...generated);
+        stepScrewIds = generated.map((s) => s.id);
+      }
     }
 
-    const slice = updatedSteps.slice(start, Math.min(totalSteps, start + BATCH_SIZE));
-    options.onProgress?.({
-      stage: 'stage2',
-      message: isDe
-        ? `KI scannt Foto & Schrauben: Schritt ${start + 1}/${totalSteps}…`
-        : `AI scanning photo & screws: Step ${start + 1}/${totalSteps}…`,
-      completed: start + 1,
-      total: totalSteps + 1,
+    const rawAction = sp.actionType ?? sp.a;
+    const actionType: StepActionType =
+      typeof rawAction === 'string' && VALID_ACTIONS.has(rawAction as StepActionType)
+        ? (rawAction as StepActionType)
+        : classifyStepAction(curStep.title, curStep.instructions, stepScrewIds.length);
+
+    // Optional connector hotspot for unplug_cable steps
+    const connZone = sp.connectorZone ?? sp.c;
+    if (actionType === 'unplug_cable' && connZone) {
+      const hasStepHs = updatedHotspots.some((h) => h.stepId === curStep.id);
+      if (!hasStepHs) {
+        const cx = connZone === 'trackpad_bracket' ? 1.75 : 0.35;
+        const cz = connZone === 'trackpad_bracket' ? -dims.depth * 0.03 : -dims.depth * 0.05;
+        updatedHotspots.push({
+          id: `llmhs_conn_${stepNum}`,
+          label: isDe ? 'Stecker / Flexkabel trennen' : 'Disconnect Flex / Connector',
+          stepId: curStep.id,
+          position: [Number(cx.toFixed(2)), Number((partTopY + 0.14).toFixed(2)), Number(cz.toFixed(2))],
+          color: '#f59e0b',
+          note: isDe ? 'Aus globalem 3D-Plan zugeordneter Anschluss.' : 'Connector localized by global 3D plan.',
+        });
+      }
+    }
+
+    const partAnimations: Record<string, PartAnimationConfig> = { ...(curStep.partAnimations ?? {}) };
+    if (actionType === 'unscrew' || actionType === 'info_only') {
+      // Never hinge/fly parts during unscrew or info steps
+      delete partAnimations[primaryPart.id];
+    }
+
+    const ribbonIds = finalTargets.filter((id) => {
+      const p = finalParts.find((x) => x.id === id);
+      return p && (p.kind === 'zif' || p.kind === 'ribbon');
     });
 
-    try {
-      const batchImages: string[] = [];
-      const batchMeta = await Promise.all(
-        slice.map(async (step) => {
-          let img: string | null = null;
-          if (step.referenceImageUrl && model.supportsVision) {
-            img = await fetchAndDownscaleImageForVision(step.referenceImageUrl, 768);
-          }
-          if (img) batchImages.push(img);
-          return {
-            stepIndex: step.index,
-            title: step.title,
-            instructions: step.instructions,
-            hasPhoto: Boolean(img),
-          };
-        })
-      );
+    return {
+      ...curStep,
+      title:
+        options.translateToGerman && sp.titleDe?.trim()
+          ? sp.titleDe.trim()
+          : curStep.title,
+      targetIds: finalTargets,
+      screwIds: stepScrewIds,
+      ribbonIds,
+      partAnimations: Object.keys(partAnimations).length > 0 ? partAnimations : undefined,
+    };
+  });
 
-      if (options.signal?.aborted) break;
-
-      const stage2Prompt = buildStage2UserPrompt({
-        archetype: chosenArchetype,
-        partIds: partListIds,
-        translateToGerman: options.translateToGerman,
-        batch: batchMeta,
-      });
-
-      const batchResult = await callVisionLlmJson<Stage2BatchResult>({
-        model,
-        systemPrompt: STAGE2_SYSTEM_PROMPT,
-        userText: stage2Prompt,
-        images: batchImages,
-        signal: options.signal,
-        maxTokens: 1600,
-      });
-
-      if (!batchResult || !Array.isArray(batchResult.steps)) {
-        continue; // Smooth per-batch fallback to deterministic layout!
-      }
-
-      for (const item of batchResult.steps) {
-        const idx = typeof item.stepIndex === 'number' ? item.stepIndex : -1;
-        if (idx < start || idx >= start + slice.length) continue;
-        const curStep = updatedSteps[idx];
-        if (!curStep) continue;
-
-        const filteredTargets = (item.targetPartIds ?? []).filter((id) => validPartIds.has(id));
-        const finalTargets = filteredTargets.length > 0 ? filteredTargets : curStep.targetIds;
-        const primaryPart =
-          workingGuide.parts.find((p) => p.id === finalTargets[0]) ?? workingGuide.parts[0];
-        const partTopY = primaryPart ? primaryPart.position[1] + primaryPart.size[1] * 0.5 + 0.14 : dims.topY;
-
-        // Map normalized [u, v] screws -> real 3D chassis coordinates
-        let stepScrewIds = curStep.screwIds ?? [];
-        if (Array.isArray(item.screws) && item.screws.length > 0) {
-          replacedStepScrewIds.add(curStep.id);
-          const palette = ['#ef4444', '#f59e0b', '#38bdf8', '#a855f7', '#ec4899', '#10b981'];
-          const fallbackColor = palette[idx % palette.length];
-          const mappedScrews: RepairScrew[] = item.screws.slice(0, 14).map((sc, sIdx) => {
-            const u = Math.max(0.04, Math.min(0.96, typeof sc.u === 'number' ? sc.u : 0.1 + sIdx * 0.12));
-            const v = Math.max(0.04, Math.min(0.96, typeof sc.v === 'number' ? sc.v : 0.08));
-            const x = Number(((u - 0.5) * dims.width * 0.94).toFixed(2));
-            const z = Number(((v - 0.5) * dims.depth * 0.94).toFixed(2));
-            const len = typeof sc.lengthMm === 'number' && sc.lengthMm > 0.5 && sc.lengthMm < 30 ? sc.lengthMm : 3.2;
-            const driver = (sc.driver || 'Phillips #00').slice(0, 24);
-            const col =
-              typeof sc.color === 'string' && /^#[0-9a-f]{6}$/i.test(sc.color)
-                ? sc.color
-                : fallbackColor;
-            return {
-              id: `vscr_${idx + 1}_${sIdx + 1}`,
-              label: `S${idx + 1}-${sIdx + 1}`,
-              group: `${len} mm ${driver} (Step ${idx + 1})`,
-              driver,
-              lengthMm: len,
-              removedAtStep: idx + 1,
-              liftVector: [0, 0.95, 0],
-              color: col,
-              position: [x, Number(partTopY.toFixed(2)), z],
-              explodedOffset: [0, Math.max(1.2, 4.4 - idx * 0.28), 0],
-              stepId: curStep.id,
-            };
-          });
-          newVisionScrews.push(...mappedScrews);
-          stepScrewIds = mappedScrews.map((s) => s.id);
-        }
-
-        // Map connectors & pryPoints into step 3D hotspots
-        (item.connectors ?? []).slice(0, 5).forEach((c, cIdx) => {
-          if (typeof c.u !== 'number' || typeof c.v !== 'number') return;
-          const x = Number(((Math.max(0.04, Math.min(0.96, c.u)) - 0.5) * dims.width * 0.94).toFixed(2));
-          const z = Number(((Math.max(0.04, Math.min(0.96, c.v)) - 0.5) * dims.depth * 0.94).toFixed(2));
-          updatedHotspots.push({
-            id: `vhs_conn_${idx + 1}_${cIdx + 1}`,
-            label: (c.label || 'Flex / ZIF Connector').slice(0, 36),
-            stepId: curStep.id,
-            position: [x, Number((partTopY + 0.12).toFixed(2)), z],
-            color: '#f59e0b',
-            note: isDe ? 'Per Vision-KI lokalisierter Stecker / ZIF.' : 'Connector localized via Vision AI.',
-          });
-        });
-
-        (item.pryPoints ?? []).slice(0, 4).forEach((p, pIdx) => {
-          if (typeof p.u !== 'number' || typeof p.v !== 'number') return;
-          const x = Number(((Math.max(0.04, Math.min(0.96, p.u)) - 0.5) * dims.width * 0.94).toFixed(2));
-          const z = Number(((Math.max(0.04, Math.min(0.96, p.v)) - 0.5) * dims.depth * 0.94).toFixed(2));
-          updatedHotspots.push({
-            id: `vhs_pry_${idx + 1}_${pIdx + 1}`,
-            label: (p.label || 'Pry / Clip').slice(0, 32),
-            stepId: curStep.id,
-            position: [x, Number((partTopY + 0.12).toFixed(2)), z],
-            color: '#38bdf8',
-            note: isDe ? 'Per Vision-KI lokalisierter Hebel-/Clippunkt.' : 'Pry/clip point localized via Vision AI.',
-          });
-        });
-
-        // Action-driven animations & camera framing
-        const partAnimations: Record<string, PartAnimationConfig> = { ...(curStep.partAnimations ?? {}) };
-        if (primaryPart) {
-          if (item.actionType === 'fold_open') {
-            partAnimations[primaryPart.id] = {
-              hingePivot: [0, 0, -primaryPart.size[2] * 0.48],
-              hingeAxis: 'x',
-              hingeAngleDeg: -102,
-            };
-          } else if (item.actionType === 'pry') {
-            partAnimations[primaryPart.id] = {
-              hingePivot: [0, 0, -primaryPart.size[2] * 0.48],
-              hingeAxis: 'x',
-              hingeAngleDeg: -28,
-            };
-          }
-        }
-
-        const camPos: Vec3 =
-          item.viewSide === 'front'
-            ? [3.4, 13.4, 15.6]
-            : item.viewSide === 'inside'
-              ? [4.6, 15.6, 12.0]
-              : [5.6, 14.8, 13.6];
-
-        updatedSteps[idx] = {
-          ...curStep,
-          title:
-            options.translateToGerman && item.titleDe?.trim()
-              ? item.titleDe.trim()
-              : curStep.title,
-          instructions:
-            options.translateToGerman &&
-            Array.isArray(item.instructionsDe) &&
-            item.instructionsDe.length > 0
-              ? item.instructionsDe.map((x) => String(x).trim()).filter(Boolean)
-              : curStep.instructions,
-          targetIds: finalTargets,
-          screwIds: stepScrewIds,
-          cameraPose: { position: camPos, target: [0, 0.3, 0] },
-          partAnimations: Object.keys(partAnimations).length > 0 ? partAnimations : undefined,
-        };
-        enhancedSteps++;
-      }
-    } catch {
-      // Smooth per-batch fallback: keep deterministic step mapping without aborting
-    }
-  }
-
-  // Merge deterministic screws (for steps not replaced) + Vision-mapped screws
+  // REPLACE screws for any step touched by LLM (NEVER merge/append onto deterministic fallback screws!)
   const preservedScrews = workingGuide.screws.filter(
-    (s) => !s.stepId || !replacedStepScrewIds.has(s.stepId)
+    (s) => !s.stepId || !replacedStepIds.has(s.stepId)
   );
-  const finalGuide: RepairGuide = {
-    ...workingGuide,
-    screws: [...preservedScrews, ...newVisionScrews],
-    hotspots: updatedHotspots,
-    steps: updatedSteps,
-    sources: [
-      ...workingGuide.sources,
-      {
-        title: `Vision-LLM 3D Layout (${model.displayName})`,
-        type: 'local-llm',
-        verified: false,
-        notes: isDe
-          ? `${enhancedSteps}/${totalSteps} Schritte per lokaler Vision-KI räumlich zugeordnet.`
-          : `${enhancedSteps}/${totalSteps} steps spatially refined via local Vision AI.`,
-      },
-    ],
-  };
+  const finalScrews = [...preservedScrews, ...llmScrews];
+
+  const diag = isDe
+    ? `Globaler 3D-Plan: OK (${formatSeconds(callRes.elapsedMs)})`
+    : `Global 3D Plan: OK (${formatSeconds(callRes.elapsedMs)})`;
+
+  const finalGuide: RepairGuide = attachDiagnosticSource(
+    {
+      ...workingGuide,
+      parts: finalParts,
+      screws: finalScrews,
+      hotspots: updatedHotspots,
+      steps: updatedSteps,
+    },
+    model.displayName,
+    diag
+  );
 
   return {
     guide: finalGuide,
-    enhancedSteps,
-    cancelled: Boolean(options.signal?.aborted),
+    status: 'ok',
+    diagnostic: diag,
+    elapsedMs: callRes.elapsedMs,
+  };
+}
+
+function attachDiagnosticSource(
+  guide: RepairGuide,
+  modelName: string,
+  diagnostic: string
+): RepairGuide {
+  const existing = guide.sources.filter((s) => s.type !== 'local-llm');
+  return {
+    ...guide,
+    sources: [
+      ...existing,
+      {
+        title: `Lokale KI (${modelName})`,
+        type: 'local-llm',
+        verified: false,
+        notes: diagnostic,
+      },
+    ],
+  };
+}
+
+interface SingleStepVisionPayload {
+  screws?: { u?: number; v?: number; lengthMm?: number; driver?: string }[];
+  connectors?: { u?: number; v?: number; label?: string }[];
+  pryPoints?: { u?: number; v?: number; label?: string }[];
+}
+
+export interface SingleStepVisionResult {
+  guide: RepairGuide;
+  status: 'ok' | 'fallback';
+  diagnostic: string;
+  elapsedMs: number;
+}
+
+/**
+ * On-demand single-step Vision refinement (triggered from InspectorPanel next to Referenzfoto).
+ * Sends ONLY that single step's downscaled photo (<= 512px JPEG) + step text + exact screwCount,
+ * and replaces ONLY that step's [u, v] screw & connector coordinates (never duplicates screws).
+ */
+export async function refineSingleStepWithVisionLlm(
+  guide: RepairGuide,
+  stepId: string,
+  model: DiscoveredAiModel,
+  options: { locale: 'de' | 'en'; signal?: AbortSignal }
+): Promise<SingleStepVisionResult> {
+  const isDe = options.locale === 'de';
+  const stepIdx = guide.steps.findIndex((s) => s.id === stepId);
+  const step = stepIdx >= 0 ? guide.steps[stepIdx] : null;
+
+  if (!step || !step.referenceImageUrl) {
+    return {
+      guide,
+      status: 'fallback',
+      diagnostic: isDe ? 'Kein Referenzfoto für diesen Schritt.' : 'No reference photo for this step.',
+      elapsedMs: 0,
+    };
+  }
+
+  const downscaled = await fetchAndDownscaleImageForVision(step.referenceImageUrl, 512);
+  if (!downscaled) {
+    return {
+      guide,
+      status: 'fallback',
+      diagnostic: isDe ? 'Foto konnte nicht geladen werden.' : 'Failed downloading reference photo.',
+      elapsedMs: 0,
+    };
+  }
+
+  const noteArchMatch = guide.device.notes?.match(/\[Archetype:\s*([a-z_]+)\]/i);
+  const archetype: DeviceArchetype =
+    noteArchMatch && VALID_ARCHETYPES.has(noteArchMatch[1] as DeviceArchetype)
+      ? (noteArchMatch[1] as DeviceArchetype)
+      : 'generic_electronics';
+  const dims = getArchetypeDimensions(archetype);
+
+  const existingStepScrews = guide.screws.filter((s) => s.stepId === step.id);
+  const expectedScrewCount = existingStepScrews.length;
+
+  const userPrompt = buildSingleStepVisionUserPrompt({
+    archetype,
+    stepNumber: stepIdx + 1,
+    title: step.title,
+    instructions: step.instructions,
+    expectedScrewCount,
+  });
+
+  const callRes = await callLlmJson<SingleStepVisionPayload>({
+    model,
+    systemPrompt: SINGLE_STEP_VISION_SYSTEM_PROMPT,
+    userText: userPrompt,
+    images: [downscaled],
+    signal: options.signal,
+    maxTokens: 1024,
+    timeoutSecs: 45,
+  });
+
+  if (!callRes.data) {
+    const reason =
+      callRes.errorReason === 'truncated_json'
+        ? isDe
+          ? 'JSON abgeschnitten'
+          : 'JSON truncated'
+        : callRes.errorReason === 'timeout'
+          ? 'Timeout 45s'
+          : isDe
+            ? 'Vision-Antwort ungültig'
+            : 'Invalid Vision JSON';
+    return {
+      guide,
+      status: 'fallback',
+      diagnostic: isDe ? `Fallback aktiv (${reason})` : `Fallback active (${reason})`,
+      elapsedMs: callRes.elapsedMs,
+    };
+  }
+
+  const primaryPart =
+    guide.parts.find((p) => p.id === step.targetIds[0]) ?? guide.parts[0];
+  const partTopY = primaryPart
+    ? primaryPart.position[1] + primaryPart.size[1] * 0.5 + 0.14
+    : dims.topY;
+
+  let nextScrews = [...guide.screws];
+  let nextStepScrewIds = step.screwIds ?? [];
+  let updatedScrewCoords = 0;
+
+  // Replace ONLY this step's screw [u, v] positions — strictly honoring expectedScrewCount!
+  if (
+    expectedScrewCount > 0 &&
+    Array.isArray(callRes.data.screws) &&
+    callRes.data.screws.length > 0
+  ) {
+    const visionList = callRes.data.screws.slice(0, expectedScrewCount);
+    const updatedStepScrews = existingStepScrews.map((oldScrew, idx) => {
+      const vItem = visionList[idx];
+      if (!vItem || typeof vItem.u !== 'number' || typeof vItem.v !== 'number') {
+        return oldScrew;
+      }
+      const u = Math.max(0.04, Math.min(0.96, vItem.u));
+      const v = Math.max(0.04, Math.min(0.96, vItem.v));
+      const x = Number(((u - 0.5) * dims.width * 0.94).toFixed(2));
+      const z = Number(((v - 0.5) * dims.depth * 0.94).toFixed(2));
+      updatedScrewCoords++;
+      return {
+        ...oldScrew,
+        position: [x, Number(partTopY.toFixed(2)), z] as Vec3,
+      };
+    });
+
+    nextScrews = [
+      ...guide.screws.filter((s) => s.stepId !== step.id),
+      ...updatedStepScrews,
+    ];
+    nextStepScrewIds = updatedStepScrews.map((s) => s.id);
+  }
+
+  // Replace ONLY this step's Vision hotspots (never duplicate!)
+  const preservedHotspots = (guide.hotspots ?? []).filter(
+    (h) => !(h.stepId === step.id && h.id.startsWith('vhs_'))
+  );
+  const newHotspots: HotspotPin[] = [];
+
+  (callRes.data.connectors ?? []).slice(0, 5).forEach((c, cIdx) => {
+    if (typeof c.u !== 'number' || typeof c.v !== 'number') return;
+    const x = Number(((Math.max(0.04, Math.min(0.96, c.u)) - 0.5) * dims.width * 0.94).toFixed(2));
+    const z = Number(((Math.max(0.04, Math.min(0.96, c.v)) - 0.5) * dims.depth * 0.94).toFixed(2));
+    newHotspots.push({
+      id: `vhs_conn_${stepIdx + 1}_${cIdx + 1}`,
+      label: (c.label || (isDe ? 'Stecker / Flex' : 'Flex Connector')).slice(0, 36),
+      stepId: step.id,
+      position: [x, Number((partTopY + 0.12).toFixed(2)), z],
+      color: '#f59e0b',
+      note: isDe ? 'Per Einzelbild-Vision verfeinert.' : 'Refined via single-step Vision.',
+    });
+  });
+
+  (callRes.data.pryPoints ?? []).slice(0, 4).forEach((p, pIdx) => {
+    if (typeof p.u !== 'number' || typeof p.v !== 'number') return;
+    const x = Number(((Math.max(0.04, Math.min(0.96, p.u)) - 0.5) * dims.width * 0.94).toFixed(2));
+    const z = Number(((Math.max(0.04, Math.min(0.96, p.v)) - 0.5) * dims.depth * 0.94).toFixed(2));
+    newHotspots.push({
+      id: `vhs_pry_${stepIdx + 1}_${pIdx + 1}`,
+      label: (p.label || (isDe ? 'Raste / Hebelpunkt' : 'Clip / Pry Point')).slice(0, 32),
+      stepId: step.id,
+      position: [x, Number((partTopY + 0.12).toFixed(2)), z],
+      color: '#38bdf8',
+      note: isDe ? 'Per Einzelbild-Vision verfeinert.' : 'Refined via single-step Vision.',
+    });
+  });
+
+  const nextGuide: RepairGuide = {
+    ...guide,
+    screws: nextScrews,
+    hotspots: [...preservedHotspots, ...newHotspots],
+    steps: guide.steps.map((s) =>
+      s.id === step.id ? { ...s, screwIds: nextStepScrewIds } : s
+    ),
+  };
+
+  const partsSummary = isDe
+    ? `${updatedScrewCoords} Schrauben, ${newHotspots.length} Marker`
+    : `${updatedScrewCoords} screws, ${newHotspots.length} markers`;
+  const diag = isDe
+    ? `Vision OK (${formatSeconds(callRes.elapsedMs)}): ${partsSummary}`
+    : `Vision OK (${formatSeconds(callRes.elapsedMs)}): ${partsSummary}`;
+
+  return {
+    guide: nextGuide,
+    status: 'ok',
+    diagnostic: diag,
+    elapsedMs: callRes.elapsedMs,
   };
 }
 
@@ -675,6 +1052,8 @@ export async function generateDraftWithLocalLlm(
           model: config.model.trim() || 'llama3.2',
           stream: false,
           format: 'json',
+          think: false,
+          options: { temperature: 0.1, num_predict: 4096 },
           messages: [
             { role: 'system', content: LEGACY_TEXT_PROMPT },
             { role: 'user', content: pastedGuideText.slice(0, 14000) },
@@ -683,6 +1062,10 @@ export async function generateDraftWithLocalLlm(
       : {
           model: config.model.trim() || 'local-model',
           temperature: 0.1,
+          max_tokens: 4096,
+          chat_template_kwargs: { enable_thinking: false },
+          reasoning_effort: 'none',
+          response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: LEGACY_TEXT_PROMPT },
             { role: 'user', content: pastedGuideText.slice(0, 14000) },
@@ -707,7 +1090,7 @@ export async function generateDraftWithLocalLlm(
       : parsedResp?.choices?.[0]?.message?.content ?? '';
   const reasoning: string | undefined = parsedResp?.choices?.[0]?.message?.reasoning_content;
 
-  const draftRaw = parseLlmJsonSafely<Partial<RepairGuide>>(content, reasoning);
+  const { data: draftRaw } = parseLlmJsonSafely<Partial<RepairGuide>>(content, reasoning);
   if (!draftRaw) {
     throw new Error('Local LLM did not return valid JSON.');
   }

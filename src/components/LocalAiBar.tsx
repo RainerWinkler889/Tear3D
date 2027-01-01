@@ -10,7 +10,11 @@ import {
   Terminal,
 } from 'lucide-react';
 import { Locale } from '../i18n/translations';
-import { DEFAULT_INKLING_LAUNCH_CMD, LocalAiState } from '../store/localAi';
+import {
+  DEFAULT_INKLING_LAUNCH_CMD,
+  LOCAL_AI_LAUNCH_PRESETS,
+  LocalAiState,
+} from '../store/localAi';
 
 interface LocalAiBarProps {
   ai: LocalAiState;
@@ -46,6 +50,13 @@ export const LocalAiBar: React.FC<LocalAiBarProps> = ({ ai, locale, compact = fa
 
   const handleSave = async () => {
     await ai.saveLaunchCommand(draftCmd);
+    setSavedToast(true);
+    window.setTimeout(() => setSavedToast(false), 1600);
+  };
+
+  const handleApplyPreset = async (cmd: string) => {
+    setDraftCmd(cmd);
+    await ai.saveLaunchCommand(cmd);
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1600);
   };
@@ -142,9 +153,24 @@ export const LocalAiBar: React.FC<LocalAiBarProps> = ({ ai, locale, compact = fa
           </div>
           <p className="ai-popover-hint">
             {isDe
-              ? 'Wird per 1-Klick im macOS Terminal gestartet und automatisch auf Port 8080 erkannt.'
-              : 'Launched with 1 click in macOS Terminal and auto-detected on port 8080.'}
+              ? 'Wird per 1-Klick im macOS Terminal gestartet (-np 1, --reasoning-effort none) und auf Port 8080 erkannt. Ollama (:11434) wird zusätzlich automatisch erkannt.'
+              : 'Launched with 1 click in macOS Terminal (-np 1, --reasoning-effort none) and auto-detected on port 8080. Ollama (:11434) is also auto-detected.'}
           </p>
+          <div className="ai-preset-row">
+            {LOCAL_AI_LAUNCH_PRESETS.map((preset) => {
+              const isActive = draftCmd.trim() === preset.command.trim();
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`sample-chip ${isActive ? 'active' : ''}`}
+                  onClick={() => void handleApplyPreset(preset.command)}
+                >
+                  {isDe ? preset.labelDe : preset.labelEn}
+                </button>
+              );
+            })}
+          </div>
           <textarea
             rows={4}
             className="mono ai-cmd-textarea"

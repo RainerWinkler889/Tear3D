@@ -13,6 +13,7 @@ import {
 
 interface IFixitLine {
   bullet?: string;
+  level?: number;
   text_raw?: string;
   text_rendered?: string;
 }
@@ -123,19 +124,34 @@ export function parseIFixitJsonPayload(
     const warnings = [];
     const reassemblyNotes: string[] = [];
 
+    let inReassemblyBlock = false;
+
     for (const line of lines) {
       const clean = (line.text_raw || '')
         .replace(/\[product\|[^|]+\|([^|\]]+)(?:\|[^\]]+)?\]/g, '$1')
         .replace(/\[guide\|[^|]+\|([^|\]]+)(?:\|[^\]]+)?\]/g, '$1')
+        .replace(/\[link\|[^|]+\|([^|\]]+)(?:\|[^\]]+)?\]/g, '$1')
         .trim();
       if (!clean) continue;
+
+      const isReassemblyHeader =
+        /(um\s+.*wieder\s+einzubauen|zum\s+wiedereinbau|beim\s+zusammenbau|to\s+reassemble|during\s+reassembly|when\s+reassembling|reassembly\s*:)/i.test(
+          clean
+        );
+
       if (line.bullet === 'icon_caution') {
         warnings.push({
           severity: 'danger' as const,
           category: 'general' as const,
           message: clean,
         });
-      } else if (line.bullet === 'icon_reminder') {
+      } else if (line.bullet === 'icon_reminder' || isReassemblyHeader) {
+        reassemblyNotes.push(clean);
+        if (isReassemblyHeader || clean.endsWith(':')) {
+          inReassemblyBlock = true;
+        }
+      } else if (inReassemblyBlock) {
+        // Nested or trailing bullet lines under a reassembly reminder belong in reassemblyNotes, NOT teardown instructions!
         reassemblyNotes.push(clean);
       } else {
         instructions.push(clean);

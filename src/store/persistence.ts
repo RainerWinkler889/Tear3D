@@ -216,10 +216,22 @@ export async function smartFetch(
     return { status: res.status, body: res.body, contentType: res.content_type };
   }
 
-  const controller = !options?.signal && options?.timeoutSecs ? new AbortController() : null;
+  const localCtrl = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => localCtrl.abort();
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      localCtrl.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const timer =
-    controller && options?.timeoutSecs
-      ? window.setTimeout(() => controller.abort(), options.timeoutSecs * 1000)
+    options?.timeoutSecs
+      ? window.setTimeout(() => {
+          timedOut = true;
+          localCtrl.abort();
+        }, options.timeoutSecs * 1000)
       : null;
 
   try {
@@ -227,28 +239,39 @@ export async function smartFetch(
       method: options?.method ?? 'GET',
       headers: options?.headers,
       body: options?.body,
-      signal: options?.signal ?? controller?.signal,
+      signal: localCtrl.signal,
     });
     return {
       status: resp.status,
       body: await resp.text(),
       contentType: resp.headers.get('content-type') ?? '',
     };
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('REQUEST_TIMEOUT');
+    }
+    throw err;
   } finally {
     if (timer !== null) window.clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
 /**
  * Fetches an external image URL as a data:image/...;base64,... string via the CORS-free Rust bridge
- * (with browser fetch + blob fallback when running in web dev mode).
+ * (with Vite dev proxy fallback in browser preview so Vision refinement works without CORS errors).
  */
 export async function fetchImageBase64(url: string): Promise<string> {
   if (isTauriRuntime()) {
     return tauriInvoke<string>('fetch_image_base64', { url });
   }
 
-  const resp = await fetch(url);
+  const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+  const fetchUrl =
+    isDev && /^https?:\/\//i.test(url)
+      ? `/__tear3d_img_proxy?url=${encodeURIComponent(url)}`
+      : url;
+  const resp = await fetch(fetchUrl);
   if (!resp.ok) {
     throw new Error(`Failed fetching image (HTTP ${resp.status})`);
   }

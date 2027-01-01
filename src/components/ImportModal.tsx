@@ -19,7 +19,10 @@ import {
 } from '../adapters/ifixitAdapter';
 import { extractTextFromUploadedFile, importFromGenericUrl } from '../adapters/genericAdapter';
 import { extractYouTubeVideoId, importFromYouTubeNotes } from '../adapters/youtubeAdapter';
-import { enhanceGuideWithVisionLlm, VisionEnhanceProgress } from '../adapters/localLlmAdapter';
+import {
+  enhanceGuideWithGlobalTimelineLlm,
+  GlobalPlanProgress,
+} from '../adapters/localLlmAdapter';
 import { normalizeImportedGuide } from '../adapters';
 import { applyDeterministicSpatialLayout, detectTextLanguage } from '../utils/deviceArchetypes';
 import { Locale, UI_STRINGS } from '../i18n/translations';
@@ -33,7 +36,7 @@ interface ImportModalProps {
   locale: Locale;
   localAi: LocalAiState;
   onClose: () => void;
-  onImportGuide: (guide: RepairGuide) => void;
+  onImportGuide: (guide: RepairGuide, diagnostic?: string) => void;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
@@ -51,7 +54,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [tab, setTab] = useState<TabId>('quick');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<VisionEnhanceProgress | null>(null);
+  const [progress, setProgress] = useState<GlobalPlanProgress | null>(null);
 
   // 1-Click URL Import state
   const [quickUrl, setQuickUrl] = useState('');
@@ -143,10 +146,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         if (parseIFixitUrl(trimmedUrl) || quickFallback.trim()) {
           setProgress({
-            stage: 'stage1',
+            stage: 'fetching',
             message: isDe ? 'Lade iFixit-Anleitung & Schrittfotos…' : 'Fetching iFixit guide & step photos…',
             completed: 0,
-            total: 1,
+            total: 2,
           });
           const res = await importFromIFixit(trimmedUrl, quickFallback);
           guide = res.guide;
@@ -160,10 +163,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           sourceLocale = detectTextLanguage(guide.title);
         } else {
           setProgress({
-            stage: 'stage1',
+            stage: 'fetching',
             message: isDe ? 'Lade Webseite & extrahiere Reparaturschritte…' : 'Fetching webpage & extracting steps…',
             completed: 0,
-            total: 1,
+            total: 2,
           });
           guide = await importFromGenericUrl({ url: trimmedUrl });
           sourceLocale = detectTextLanguage(`${guide.title} ${guide.steps[0]?.instructions.join(' ') || ''}`);
@@ -192,27 +195,33 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           : parsed;
       }
 
-      // Run 2-Stage Vision-LLM spatial enhancement if enabled & local AI is online (non-JSON tabs)
-      const shouldRunVisionAi =
+      // Run fast 1-pass Global-Timeline LLM planner if enabled & local AI is online (no 28-photo loop!)
+      let importDiagnostic: string | undefined;
+      const shouldRunGlobalAi =
         tab !== 'json' &&
         autoVision3d &&
         localAi.status === 'online' &&
         Boolean(localAi.activeModel);
 
-      if (shouldRunVisionAi && localAi.activeModel) {
+      if (shouldRunGlobalAi && localAi.activeModel) {
         const effectiveTranslate =
           translateToGerman && sourceLocale !== 'de' && !isSourceAlreadyGerman;
 
-        const enhanced = await enhanceGuideWithVisionLlm(guide, localAi.activeModel, {
+        const enhanced = await enhanceGuideWithGlobalTimelineLlm(guide, localAi.activeModel, {
           translateToGerman: effectiveTranslate,
           locale,
           signal: controller.signal,
           onProgress: (p) => setProgress(p),
         });
         guide = enhanced.guide;
+        importDiagnostic = enhanced.diagnostic;
+      } else if (tab !== 'json') {
+        importDiagnostic = isDe
+          ? 'Deterministischer 3D-Plan aktiv (lokale KI offline)'
+          : 'Deterministic 3D plan active (local AI offline)';
       }
 
-      onImportGuide(guide);
+      onImportGuide(guide, importDiagnostic);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -327,6 +336,18 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   disabled={busy}
                   onClick={() =>
                     setQuickUrl(
+                      'https://de.ifixit.com/Anleitung/Sony+DualSense+Controller+Akku+ersetzen/142053'
+                    )
+                  }
+                >
+                  PS5 DualSense (DE)
+                </button>
+                <button
+                  type="button"
+                  className="sample-chip"
+                  disabled={busy}
+                  onClick={() =>
+                    setQuickUrl(
                       'https://de.ifixit.com/Anleitung/Steam+Deck+Akku+tauschen/149070'
                     )
                   }
@@ -348,14 +369,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     <strong>
                       <Sparkles size={12} />{' '}
                       {isDe
-                        ? 'Auto-3D mit lokaler KI (Vision + Layout)'
-                        : 'Auto-3D with Local AI (Vision + Layout)'}
+                        ? 'Globaler 3D-Zeitplan mit lokaler KI (1 schneller Durchlauf)'
+                        : 'Global 3D Timeline with Local AI (1 fast pass)'}
                     </strong>
                     <span className="muted">
                       {localAi.status === 'online'
                         ? isDe
-                          ? `Aktiv mit ${localAi.activeModel?.displayName} — analysiert Schrittfotos, Schraubenpositionen & Animationen.`
-                          : `Active with ${localAi.activeModel?.displayName} — analyzes step photos, screw coords & animations.`
+                          ? `Aktiv mit ${localAi.activeModel?.displayName} — plant alle Schritte in 1 Durchlauf (~10–30 s). Einzelbild-Vision jederzeit im Inspector.`
+                          : `Active with ${localAi.activeModel?.displayName} — plans entire guide in 1 pass (~10–30s). Single-step Vision available in Inspector.`
                         : isDe
                           ? 'KI offline — nutzt sofortigen parametrischen 3D-Archetyp + Kanten-Schrauben-Fallback (oben 1-Klick starten).'
                           : 'AI offline — uses instant parametric 3D archetype + edge-screw fallback (1-click launch above).'}
