@@ -1,0 +1,53 @@
+units("mm")
+# Old Nintendo 3DS XL (SPR-001) Schematic Shell & Module Geometry
+# Approximate outer envelope (~156 x 93 mm) for visual repair reference ONLY — NOT exact CAD.
+w = 156.0
+d = 93.0
+
+_cover_plan = fillet2d([(-w/2 + 2, -d/2 + 2, 12), (w/2 - 2, -d/2 + 2, 12), (w/2 - 2, d/2 - 2, 12), (-w/2 + 2, d/2 - 2, 12)], segs=6)
+spr001_battery_cover = extrude2d(_cover_plan, 0, 2.6)
+  | cut(box(144, 81, 1.8, at=(0, 0, 2.1)))
+  | align(z, center, 0)
+  | mat("matte_graphite", color=(0.17, 0.19, 0.23), metallic=0.08, roughness=0.62)
+
+_shell_plan = fillet2d([(-w/2, -d/2, 13), (w/2, -d/2, 13), (w/2, d/2, 13), (-w/2, d/2, 13)], segs=6)
+spr001_lower_shell = extrude2d(_shell_plan, 0, 6.2)
+  | cut(box(146, 83, 5.0, at=(0, 0, 4.2)))
+  | cut(box(44, 34, 4.5, at=(-34, -8, 1.2)))
+  | cut(box(34, 16, 5.5, at=(4, 42, 3.2)))
+  | align(z, center, 0)
+  | mat("shell_slate", color=(0.22, 0.25, 0.30), metallic=0.06, roughness=0.55)
+
+spr001_front_frame = extrude2d(_shell_plan, 0, 6.5)
+  | cut(box(86, 65, 9.0, at=(0, -3, 3.2)))
+  | cut(box(142, 79, 3.5, at=(0, 0, 5.5)))
+  | align(z, center, 0)
+  | mat("chassis_dark", color=(0.13, 0.15, 0.19), metallic=0.05, roughness=0.58)
+
+_bat_plan = fillet2d([(-21, -16, 2.5), (21, -16, 2.5), (21, 16, 2.5), (-21, 16, 2.5)], segs=4)
+spr001_battery = extrude2d(_bat_plan, 0, 5.2)
+  | align(z, center, 0)
+  | mat("battery_pack", color=(0.14, 0.16, 0.20), metallic=0.15, roughness=0.42)
+
+_pcb_plan = fillet2d([(-70, -38, 4), (70, -38, 4), (70, 38, 4), (-70, 38, 4)], segs=4)
+_pcb_base = extrude2d(_pcb_plan, 0, 1.6)
+_cart_slot = box(33, 32, 3.2, at=(4, 21, 3.0))
+_soc_shield = box(24, 22, 1.4, at=(-26, 6, 2.2))
+_sd_cage = box(25, 22, 2.0, at=(-54, -14, 2.4))
+spr001_motherboard = _pcb_base | add(_cart_slot) | add(_soc_shield) | add(_sd_cage)
+  | align(z, center, 0)
+  | mat("pcb_blue", color=(0.07, 0.27, 0.44), metallic=0.22, roughness=0.38)
+
+spr001_lower_lcd = box(92, 70, 3.0)
+  | cut(box(84, 62, 1.0, at=(0, 0, -1.2)))
+  | align(z, center, 0)
+  | mat("lcd_frame", color=(0.72, 0.76, 0.82), metallic=0.65, roughness=0.28)
+
+_lid_plan = fillet2d([(-w/2, -d/2, 13), (w/2, -d/2, 13), (w/2, d/2, 13), (-w/2, d/2, 13)], segs=6)
+_hinge_l = cyl(6.5, 28, axis=x) | move(-54, -d/2 + 2, 0)
+_hinge_r = cyl(6.5, 28, axis=x) | move(54, -d/2 + 2, 0)
+spr001_upper_lid = extrude2d(_lid_plan, 0, 7.5)
+  | cut(box(108, 66, 3.0, at=(0, 2, 0.5)))
+  | add(_hinge_l) | add(_hinge_r)
+  | align(z, center, 0)
+  | mat("lid_cobalt", color=(0.15, 0.24, 0.42), metallic=0.25, roughness=0.40)

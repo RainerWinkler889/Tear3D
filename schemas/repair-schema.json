@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tear3d.local/schemas/repair-schema.json",
+  "title": "Tear3D Repair Guide Schema",
+  "description": "Normalized local-first 3D electronics teardown and reassembly schema. Coordinates are schematic (approximate) in centimeters unless explicitly marked calibrated.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "device",
+    "geometryAccuracy",
+    "sources",
+    "parts",
+    "screws",
+    "steps"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "id": { "type": "string" },
+    "title": { "type": "string" },
+    "summary": { "type": "string" },
+    "difficulty": { "type": "string", "enum": ["Easy", "Moderate", "Difficult", "Very Difficult"] },
+    "estimatedTime": { "type": "string" },
+    "geometryAccuracy": {
+      "type": "string",
+      "enum": ["schematic", "user-mesh", "hybrid-schematic"],
+      "description": "Always label approximate 3D primitives or schematic meshes clearly so users never confuse them for millimeter-exact CAD."
+    },
+    "device": {
+      "type": "object",
+      "required": ["manufacturer", "name", "modelId", "category"],
+      "properties": {
+        "manufacturer": { "type": "string" },
+        "name": { "type": "string" },
+        "modelId": { "type": "string" },
+        "category": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "type"],
+        "properties": {
+          "title": { "type": "string" },
+          "url": { "type": "string" },
+          "type": { "type": "string", "enum": ["ifixit", "repair-wiki", "consolemods", "youtube", "manual", "local-llm", "custom"] },
+          "verified": { "type": "boolean" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "customMesh": {
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "format": { "type": "string", "enum": ["glb", "gltf", "stl", "obj"] },
+        "scale": { "type": "number" },
+        "position": { "$ref": "#/$defs/vec3" },
+        "rotation": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "position", "explodedOffset", "size", "color"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": {
+            "type": "string",
+            "enum": ["shell", "pcb", "battery", "lcd", "digitizer", "ribbon", "zif", "module", "bumper", "bracket"]
+          },
+          "layer": { "type": "number" },
+          "meshUrl": { "type": "string", "description": "Optional schematic .glb/.gltf/.stl/.obj asset path relative to public/" },
+          "meshScale": { "type": "number" },
+          "meshRotation": { "$ref": "#/$defs/vec3" },
+          "position": { "$ref": "#/$defs/vec3" },
+          "rotation": { "$ref": "#/$defs/vec3" },
+          "explodedOffset": { "$ref": "#/$defs/vec3" },
+          "size": { "$ref": "#/$defs/vec3" },
+          "color": { "type": "string" },
+          "opacity": { "type": "number" },
+          "metalness": { "type": "number" },
+          "roughness": { "type": "number" },
+          "latchSide": { "type": "string", "description": "For ZIF connectors: e.g. 'white-side' or 'black-side'" },
+          "fragile": { "type": "boolean" },
+          "description": { "type": "string" },
+          "schematicNote": { "type": "string" }
+        }
+      }
+    },
+    "screws": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "group", "driver", "lengthMm", "color", "position", "explodedOffset"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "group": { "type": "string" },
+          "driver": { "type": "string" },
+          "lengthMm": { "type": "number" },
+          "captive": { "type": "boolean" },
+          "hiddenUnder": { "type": "string" },
+          "color": { "type": "string" },
+          "position": { "$ref": "#/$defs/vec3" },
+          "explodedOffset": { "$ref": "#/$defs/vec3" },
+          "stepId": { "type": "string" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "hotspots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "stepId", "position"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "stepId": { "type": "string" },
+          "position": { "$ref": "#/$defs/vec3" },
+          "color": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "index", "title", "instructions", "targetIds", "cameraPose", "explosionFactor", "tools", "warnings"],
+        "properties": {
+          "id": { "type": "string" },
+          "index": { "type": "integer" },
+          "phase": { "type": "string" },
+          "title": { "type": "string" },
+          "instructions": { "type": "array", "items": { "type": "string" } },
+          "reassemblyNotes": { "type": "array", "items": { "type": "string" } },
+          "targetIds": { "type": "array", "items": { "type": "string" } },
+          "screwIds": { "type": "array", "items": { "type": "string" } },
+          "ribbonIds": { "type": "array", "items": { "type": "string" } },
+          "removedPartIds": { "type": "array", "items": { "type": "string" } },
+          "cameraPose": {
+            "type": "object",
+            "required": ["position", "target"],
+            "properties": {
+              "position": { "$ref": "#/$defs/vec3" },
+              "target": { "$ref": "#/$defs/vec3" }
+            }
+          },
+          "explosionFactor": { "type": "number", "minimum": 0, "maximum": 1 },
+          "tools": { "type": "array", "items": { "type": "string" } },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["severity", "category", "message"],
+              "properties": {
+                "severity": { "type": "string", "enum": ["caution", "danger", "info"] },
+                "category": { "type": "string", "enum": ["zif-clip", "hidden-screw", "ribbon-tear", "polarity", "insulation", "loose-part", "adhesive", "general"] },
+                "message": { "type": "string" }
+              }
+            }
+          },
+          "sourceRef": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "url": { "type": "string" },
+              "timestampSec": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    }
+  }
+}

@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/
+
+# OS & editor
+.DS_Store
+*.local
+.vscode/
+.idea/
+*.log
