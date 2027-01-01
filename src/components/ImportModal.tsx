@@ -1,50 +1,74 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Bot,
   FileCode2,
   FileText,
   Globe,
+  Link2,
   Loader2,
+  Sparkles,
+  Square,
   Upload,
-  Wrench,
   X,
   Youtube,
 } from 'lucide-react';
 import { RepairGuide } from '../types/repair';
-import { importFromIFixit } from '../adapters/ifixitAdapter';
+import {
+  importFromIFixit,
+  isGermanIFixitInput,
+  parseIFixitUrl,
+} from '../adapters/ifixitAdapter';
 import { extractTextFromUploadedFile, importFromGenericUrl } from '../adapters/genericAdapter';
-import { importFromYouTubeNotes } from '../adapters/youtubeAdapter';
-import { generateDraftWithLocalLlm, LocalLlmConfig } from '../adapters/localLlmAdapter';
+import { extractYouTubeVideoId, importFromYouTubeNotes } from '../adapters/youtubeAdapter';
+import { enhanceGuideWithVisionLlm, VisionEnhanceProgress } from '../adapters/localLlmAdapter';
 import { normalizeImportedGuide } from '../adapters';
+import { applyDeterministicSpatialLayout, detectTextLanguage } from '../utils/deviceArchetypes';
 import { Locale, UI_STRINGS } from '../i18n/translations';
+import { LocalAiState } from '../store/localAi';
+import { LocalAiBar } from './LocalAiBar';
 
-type TabId = 'ifixit' | 'generic' | 'youtube' | 'llm' | 'json';
+type TabId = 'quick' | 'generic' | 'youtube' | 'json';
 
 interface ImportModalProps {
   open: boolean;
   locale: Locale;
+  localAi: LocalAiState;
   onClose: () => void;
   onImportGuide: (guide: RepairGuide) => void;
 }
 
-export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose, onImportGuide }) => {
+export const ImportModal: React.FC<ImportModalProps> = ({
+  open,
+  locale,
+  localAi,
+  onClose,
+  onImportGuide,
+}) => {
   const t = UI_STRINGS[locale];
+  const isDe = locale === 'de';
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<TabId>('ifixit');
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [tab, setTab] = useState<TabId>('quick');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<VisionEnhanceProgress | null>(null);
 
-  const [ifixitInput, setIfixitInput] = useState(
-    'https://www.ifixit.com/Guide/Nintendo+3DS+XL+Motherboard+Replacement/25399'
-  );
-  const [ifixitFallback, setIfixitFallback] = useState('');
+  // 1-Click URL Import state
+  const [quickUrl, setQuickUrl] = useState('');
+  const [quickFallback, setQuickFallback] = useState('');
+  const [showOfflineFallback, setShowOfflineFallback] = useState(false);
+  const [autoVision3d, setAutoVision3d] = useState<boolean>(true);
+  const [translateToGerman, setTranslateToGerman] = useState<boolean>(false);
+  const [userToggledTranslate, setUserToggledTranslate] = useState<boolean>(false);
 
+  // Manual text / MD / PDF
   const [genUrl, setGenUrl] = useState('');
   const [genTitle, setGenTitle] = useState('');
   const [genDevice, setGenDevice] = useState('');
   const [genModel, setGenModel] = useState('');
   const [genText, setGenText] = useState('');
 
+  // YouTube
   const [ytUrl, setYtUrl] = useState('');
   const [ytTitle, setYtTitle] = useState('');
   const [ytDevice, setYtDevice] = useState('');
@@ -52,18 +76,27 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
     '00:30 Loosen back cover Phillips #00 screws\n01:45 Disconnect battery connector with plastic spudger\n04:10 Unlock ZIF latch and remove display ribbon carefully'
   );
 
-  const [llmProvider, setLlmProvider] = useState<LocalLlmConfig['provider']>('ollama');
-  const [llmEndpoint, setLlmEndpoint] = useState('http://localhost:11434/api/chat');
-  const [llmModel, setLlmModel] = useState('llama3.2');
-  const [llmSourceText, setLlmSourceText] = useState('');
-  const [llmDraftJson, setLlmDraftJson] = useState('');
-
+  // Schema JSON
   const [rawJson, setRawJson] = useState('');
+
+  const isSourceAlreadyGerman = isGermanIFixitInput(quickUrl);
+
+  // Automatically disable English->German translation when pasting a German de.ifixit.com link
+  useEffect(() => {
+    if (isSourceAlreadyGerman) {
+      setTranslateToGerman(false);
+    } else if (!userToggledTranslate && locale === 'de' && quickUrl.trim()) {
+      setTranslateToGerman(false);
+    }
+  }, [isSourceAlreadyGerman, locale, quickUrl, userToggledTranslate]);
 
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
-    if (open && !dlg.open) dlg.showModal();
+    if (open && !dlg.open) {
+      dlg.showModal();
+      void localAi.refresh();
+    }
     if (!open && dlg.open) dlg.close();
   }, [open]);
 
@@ -82,13 +115,59 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
     }
   };
 
+  const handleCancelAi = () => {
+    abortRef.current?.abort();
+  };
+
   const runImport = async () => {
     setError(null);
+    setProgress(null);
     setBusy(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       let guide: RepairGuide;
-      if (tab === 'ifixit') {
-        guide = await importFromIFixit(ifixitInput, ifixitFallback);
+      let sourceLocale: 'de' | 'en' = isDe ? 'de' : 'en';
+
+      if (tab === 'quick') {
+        const trimmedUrl = quickUrl.trim();
+        if (!trimmedUrl && !quickFallback.trim()) {
+          throw new Error(
+            isDe
+              ? 'Bitte füge eine URL ein (z. B. de.ifixit.com/Anleitung/..., ifixit.com/Guide/..., Repair.wiki oder YouTube).'
+              : 'Paste a URL (e.g. de.ifixit.com/Anleitung/..., ifixit.com/Guide/..., Repair.wiki, or YouTube).'
+          );
+        }
+
+        if (parseIFixitUrl(trimmedUrl) || quickFallback.trim()) {
+          setProgress({
+            stage: 'stage1',
+            message: isDe ? 'Lade iFixit-Anleitung & Schrittfotos…' : 'Fetching iFixit guide & step photos…',
+            completed: 0,
+            total: 1,
+          });
+          const res = await importFromIFixit(trimmedUrl, quickFallback);
+          guide = res.guide;
+          sourceLocale = res.sourceLocale;
+        } else if (extractYouTubeVideoId(trimmedUrl)) {
+          guide = importFromYouTubeNotes({
+            url: trimmedUrl,
+            title: 'YouTube Teardown Guide',
+            transcriptOrNotes: quickFallback.trim() || '00:00 Disassembly overview',
+          });
+          sourceLocale = detectTextLanguage(guide.title);
+        } else {
+          setProgress({
+            stage: 'stage1',
+            message: isDe ? 'Lade Webseite & extrahiere Reparaturschritte…' : 'Fetching webpage & extracting steps…',
+            completed: 0,
+            total: 1,
+          });
+          guide = await importFromGenericUrl({ url: trimmedUrl });
+          sourceLocale = detectTextLanguage(`${guide.title} ${guide.steps[0]?.instructions.join(' ') || ''}`);
+        }
       } else if (tab === 'generic') {
         guide = await importFromGenericUrl({
           url: genUrl,
@@ -97,6 +176,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
           modelId: genModel,
           pastedText: genText,
         });
+        sourceLocale = detectTextLanguage(`${guide.title} ${genText}`);
       } else if (tab === 'youtube') {
         guide = importFromYouTubeNotes({
           url: ytUrl,
@@ -104,29 +184,49 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
           deviceName: ytDevice,
           transcriptOrNotes: ytNotes,
         });
-      } else if (tab === 'llm') {
-        if (llmDraftJson.trim()) {
-          guide = normalizeImportedGuide(JSON.parse(llmDraftJson));
-        } else {
-          const draft = await generateDraftWithLocalLlm(
-            { provider: llmProvider, endpoint: llmEndpoint, model: llmModel },
-            llmSourceText
-          );
-          setLlmDraftJson(JSON.stringify(draft, null, 2));
-          setBusy(false);
-          return;
-        }
+        sourceLocale = detectTextLanguage(ytNotes);
       } else {
-        guide = normalizeImportedGuide(JSON.parse(rawJson));
+        const parsed = normalizeImportedGuide(JSON.parse(rawJson));
+        guide = parsed.parts.some((p) => p.id.startsWith('part_back_cover'))
+          ? applyDeterministicSpatialLayout(parsed)
+          : parsed;
       }
+
+      // Run 2-Stage Vision-LLM spatial enhancement if enabled & local AI is online (non-JSON tabs)
+      const shouldRunVisionAi =
+        tab !== 'json' &&
+        autoVision3d &&
+        localAi.status === 'online' &&
+        Boolean(localAi.activeModel);
+
+      if (shouldRunVisionAi && localAi.activeModel) {
+        const effectiveTranslate =
+          translateToGerman && sourceLocale !== 'de' && !isSourceAlreadyGerman;
+
+        const enhanced = await enhanceGuideWithVisionLlm(guide, localAi.activeModel, {
+          translateToGerman: effectiveTranslate,
+          locale,
+          signal: controller.signal,
+          onProgress: (p) => setProgress(p),
+        });
+        guide = enhanced.guide;
+      }
+
       onImportGuide(guide);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      abortRef.current = null;
       setBusy(false);
+      setProgress(null);
     }
   };
+
+  const progressPct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+      : 0;
 
   return (
     <dialog
@@ -134,62 +234,189 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
       className="modal-dialog"
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (!busy) onClose();
       }}
       onClick={(e) => {
-        if (e.target === dialogRef.current) onClose();
+        if (e.target === dialogRef.current && !busy) onClose();
       }}
     >
       <div className="modal-box">
         <div className="modal-header">
           <div>
-            <h3>{t.importTitle}</h3>
-            <p className="muted">{t.importSubtitle}</p>
+            <h3>{isDe ? '1-Klick Anleitung -> 3D-Workbench' : '1-Click Guide -> 3D Workbench'}</h3>
+            <p className="muted">
+              {isDe
+                ? 'Link einfügen (iFixit DE/EN/FR, Repair.wiki, YouTube) — 3D-Modell & Schraubenlayout werden automatisch erzeugt'
+                : 'Paste any URL (iFixit any locale, Repair.wiki, YouTube) — 3D archetype & screw layout generated automatically'}
+            </p>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} disabled={busy}>
             <X size={16} />
           </button>
         </div>
 
+        {/* Built-in Local Vision-LLM Status & 1-Click Terminal Launcher */}
+        <div className="modal-ai-strip">
+          <LocalAiBar ai={localAi} locale={locale} />
+        </div>
+
         <div className="modal-tabs" role="tablist">
-          <button type="button" className={tab === 'ifixit' ? 'active' : ''} onClick={() => setTab('ifixit')}>
-            <Wrench size={14} /> {t.tabIfixit}
+          <button type="button" className={tab === 'quick' ? 'active' : ''} onClick={() => setTab('quick')} disabled={busy}>
+            <Link2 size={14} /> {isDe ? '1-Klick URL (iFixit / Web)' : '1-Click URL (iFixit / Web)'}
           </button>
-          <button type="button" className={tab === 'generic' ? 'active' : ''} onClick={() => setTab('generic')}>
+          <button type="button" className={tab === 'generic' ? 'active' : ''} onClick={() => setTab('generic')} disabled={busy}>
             <Globe size={14} /> {t.tabGeneric}
           </button>
-          <button type="button" className={tab === 'youtube' ? 'active' : ''} onClick={() => setTab('youtube')}>
+          <button type="button" className={tab === 'youtube' ? 'active' : ''} onClick={() => setTab('youtube')} disabled={busy}>
             <Youtube size={14} /> {t.tabYoutube}
           </button>
-          <button type="button" className={tab === 'llm' ? 'active' : ''} onClick={() => setTab('llm')}>
-            <Bot size={14} /> {t.tabLlm}
-          </button>
-          <button type="button" className={tab === 'json' ? 'active' : ''} onClick={() => setTab('json')}>
+          <button type="button" className={tab === 'json' ? 'active' : ''} onClick={() => setTab('json')} disabled={busy}>
             <FileCode2 size={14} /> {t.tabJson}
           </button>
         </div>
 
         <div className="modal-body">
-          {tab === 'ifixit' && (
+          {tab === 'quick' && (
             <div className="form-stack">
               <label className="field">
-                <span>{t.ifixitInputLabel}</span>
+                <span>
+                  {isDe
+                    ? 'Anleitungs-URL oder iFixit Guide-ID einfügen (alle Sprachen unterstützt)'
+                    : 'Paste Guide URL or iFixit Guide ID (all regional domains supported)'}
+                </span>
                 <input
                   type="text"
-                  value={ifixitInput}
-                  onChange={(e) => setIfixitInput(e.target.value)}
-                  placeholder="https://www.ifixit.com/Guide/.../25071 or 25071"
+                  value={quickUrl}
+                  onChange={(e) => setQuickUrl(e.target.value)}
+                  placeholder="https://de.ifixit.com/Anleitung/MacBook+Pro+.../917643"
+                  disabled={busy}
+                  autoFocus
                 />
               </label>
-              <label className="field">
-                <span>{t.ifixitFallbackLabel}</span>
-                <textarea
-                  rows={5}
-                  value={ifixitFallback}
-                  onChange={(e) => setIfixitFallback(e.target.value)}
-                  placeholder={t.ifixitFallbackPlaceholder}
-                />
-              </label>
+
+              {/* Quick sample chips for 1-click testing */}
+              <div className="quick-sample-row">
+                <span className="muted">{isDe ? 'Beispiele:' : 'Examples:'}</span>
+                <button
+                  type="button"
+                  className="sample-chip"
+                  disabled={busy}
+                  onClick={() =>
+                    setQuickUrl(
+                      'https://de.ifixit.com/Anleitung/MacBook+Pro+14+Zoll+2021+Akku+tauschen/150895'
+                    )
+                  }
+                >
+                  MacBook Pro 14" (DE)
+                </button>
+                <button
+                  type="button"
+                  className="sample-chip"
+                  disabled={busy}
+                  onClick={() =>
+                    setQuickUrl(
+                      'https://www.ifixit.com/Guide/iPhone+15+Pro+Battery+Replacement/166394'
+                    )
+                  }
+                >
+                  iPhone 15 Pro (EN)
+                </button>
+                <button
+                  type="button"
+                  className="sample-chip"
+                  disabled={busy}
+                  onClick={() =>
+                    setQuickUrl(
+                      'https://de.ifixit.com/Anleitung/Steam+Deck+Akku+tauschen/149070'
+                    )
+                  }
+                >
+                  Steam Deck (DE)
+                </button>
+              </div>
+
+              {/* Zero-prompt AI enhancement toggles */}
+              <div className="quick-import-toggles">
+                <label className={`ai-toggle-row ${localAi.status !== 'online' ? 'dimmed' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={autoVision3d}
+                    onChange={(e) => setAutoVision3d(e.target.checked)}
+                    disabled={busy}
+                  />
+                  <div className="ai-toggle-text">
+                    <strong>
+                      <Sparkles size={12} />{' '}
+                      {isDe
+                        ? 'Auto-3D mit lokaler KI (Vision + Layout)'
+                        : 'Auto-3D with Local AI (Vision + Layout)'}
+                    </strong>
+                    <span className="muted">
+                      {localAi.status === 'online'
+                        ? isDe
+                          ? `Aktiv mit ${localAi.activeModel?.displayName} — analysiert Schrittfotos, Schraubenpositionen & Animationen.`
+                          : `Active with ${localAi.activeModel?.displayName} — analyzes step photos, screw coords & animations.`
+                        : isDe
+                          ? 'KI offline — nutzt sofortigen parametrischen 3D-Archetyp + Kanten-Schrauben-Fallback (oben 1-Klick starten).'
+                          : 'AI offline — uses instant parametric 3D archetype + edge-screw fallback (1-click launch above).'}
+                    </span>
+                  </div>
+                </label>
+
+                <label className={`ai-toggle-row ${isSourceAlreadyGerman ? 'dimmed' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={translateToGerman && !isSourceAlreadyGerman}
+                    disabled={busy || isSourceAlreadyGerman || !autoVision3d || localAi.status !== 'online'}
+                    onChange={(e) => {
+                      setUserToggledTranslate(true);
+                      setTranslateToGerman(e.target.checked);
+                    }}
+                  />
+                  <div className="ai-toggle-text">
+                    <strong>
+                      {isDe
+                        ? 'Englische Texte ins Deutsche übersetzen'
+                        : 'Translate English steps into German'}
+                    </strong>
+                    <span className="muted">
+                      {isSourceAlreadyGerman
+                        ? isDe
+                          ? 'Automatisch deaktiviert: Quelle ist bereits Deutsch (de.ifixit.com) — Originaltext bleibt 100 % erhalten.'
+                          : 'Auto-disabled: source is already German (de.ifixit.com) — native copy preserved.'
+                        : isDe
+                          ? 'Optional für englische iFixit-Anleitungen; bei deutschen Links bleibt der Originaltext unverändert.'
+                          : 'Optional for English guides; disabled automatically for German sources.'}
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                className="link-toggle-btn"
+                onClick={() => setShowOfflineFallback((v) => !v)}
+              >
+                {showOfflineFallback
+                  ? isDe
+                    ? '▾ Offline-/Manuell-Fallback ausblenden'
+                    : '▾ Hide offline/manual paste fallback'
+                  : isDe
+                    ? '▸ Offline-/Manuell-Fallback (JSON oder Text direkt einfügen)'
+                    : '▸ Offline/manual paste fallback (paste JSON or raw text)'}
+              </button>
+
+              {showOfflineFallback && (
+                <label className="field">
+                  <textarea
+                    rows={4}
+                    value={quickFallback}
+                    onChange={(e) => setQuickFallback(e.target.value)}
+                    placeholder={t.ifixitFallbackPlaceholder}
+                    disabled={busy}
+                  />
+                </label>
+              )}
             </div>
           )}
 
@@ -203,6 +430,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                     value={genTitle}
                     onChange={(e) => setGenTitle(e.target.value)}
                     placeholder="e.g. Steam Deck Fan Replacement"
+                    disabled={busy}
                   />
                 </label>
                 <label className="field">
@@ -211,7 +439,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                     type="text"
                     value={genModel}
                     onChange={(e) => setGenModel(e.target.value)}
-                    placeholder="e.g. Q1010 / SPR-001"
+                    placeholder="e.g. MacBook Pro 14 (A2442)"
+                    disabled={busy}
                   />
                 </label>
               </div>
@@ -222,6 +451,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                   value={genUrl}
                   onChange={(e) => setGenUrl(e.target.value)}
                   placeholder="https://repair.wiki/w/..."
+                  disabled={busy}
                 />
               </label>
               <div className="field">
@@ -244,7 +474,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                   rows={6}
                   value={genText}
                   onChange={(e) => setGenText(e.target.value)}
-                  placeholder={'## Step 1: Back Cover\nRemove six 4.0 mm Phillips #00 screws...'}
+                  placeholder={'## Schritt 1: Bodenplatte\nAcht 3,0 mm Pentalobe-P5-Schrauben entfernen…'}
+                  disabled={busy}
                 />
               </div>
             </div>
@@ -260,6 +491,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                     value={ytUrl}
                     onChange={(e) => setYtUrl(e.target.value)}
                     placeholder="https://www.youtube.com/watch?v=..."
+                    disabled={busy}
                   />
                 </label>
                 <label className="field">
@@ -269,6 +501,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                     value={ytTitle}
                     onChange={(e) => setYtTitle(e.target.value)}
                     placeholder="e.g. Switch Lite Digitizer Teardown"
+                    disabled={busy}
                   />
                 </label>
               </div>
@@ -279,81 +512,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                   value={ytDevice}
                   onChange={(e) => setYtDevice(e.target.value)}
                   placeholder="Nintendo Switch Lite (HDH-001)"
+                  disabled={busy}
                 />
               </label>
               <label className="field">
                 <span>{t.ytNotesLabel}</span>
-                <textarea rows={6} value={ytNotes} onChange={(e) => setYtNotes(e.target.value)} />
+                <textarea rows={6} value={ytNotes} onChange={(e) => setYtNotes(e.target.value)} disabled={busy} />
               </label>
-            </div>
-          )}
-
-          {tab === 'llm' && (
-            <div className="form-stack">
-              <div className="form-row-3">
-                <label className="field">
-                  <span>{t.llmProviderLabel}</span>
-                  <select
-                    value={llmProvider}
-                    onChange={(e) => {
-                      const next = e.target.value as LocalLlmConfig['provider'];
-                      setLlmProvider(next);
-                      setLlmEndpoint(
-                        next === 'ollama'
-                          ? 'http://localhost:11434/api/chat'
-                          : 'http://localhost:1234/v1/chat/completions'
-                      );
-                    }}
-                  >
-                    <option value="ollama">Ollama (localhost:11434)</option>
-                    <option value="openai-compatible">OpenAI-Compatible (LM Studio / llama.cpp)</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span>{t.llmEndpointLabel}</span>
-                  <input
-                    type="text"
-                    value={llmEndpoint}
-                    onChange={(e) => setLlmEndpoint(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  <span>{t.llmModelLabel}</span>
-                  <input
-                    type="text"
-                    value={llmModel}
-                    onChange={(e) => setLlmModel(e.target.value)}
-                    placeholder="llama3.2 / qwen2.5:7b"
-                  />
-                </label>
-              </div>
-
-              {!llmDraftJson ? (
-                <label className="field">
-                  <span>{t.llmSourceLabel}</span>
-                  <textarea
-                    rows={7}
-                    value={llmSourceText}
-                    onChange={(e) => setLlmSourceText(e.target.value)}
-                    placeholder={t.llmSourcePlaceholder}
-                  />
-                </label>
-              ) : (
-                <label className="field">
-                  <div className="field-label-row">
-                    <span>{t.llmReviewLabel}</span>
-                    <button type="button" className="mini-btn" onClick={() => setLlmDraftJson('')}>
-                      {t.llmBackToSource}
-                    </button>
-                  </div>
-                  <textarea
-                    rows={9}
-                    className="mono"
-                    value={llmDraftJson}
-                    onChange={(e) => setLlmDraftJson(e.target.value)}
-                  />
-                </label>
-              )}
             </div>
           )}
 
@@ -381,7 +546,26 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
                   value={rawJson}
                   onChange={(e) => setRawJson(e.target.value)}
                   placeholder='{"schemaVersion":"1.0.0","title":"...","steps":[...]}'
+                  disabled={busy}
                 />
+              </div>
+            </div>
+          )}
+
+          {/* Live Vision-LLM Progress Bar + Cancel (keeps deterministic/enhanced steps so far) */}
+          {busy && progress && (
+            <div className="ai-progress-card">
+              <div className="ai-progress-top">
+                <span className="ai-progress-msg">
+                  <Loader2 size={13} className="spin" />
+                  <span>{progress.message}</span>
+                </span>
+                <button type="button" className="mini-btn" onClick={handleCancelAi}>
+                  <Square size={10} /> {isDe ? 'KI abbrechen (Ergebnis behalten)' : 'Cancel AI (keep result)'}
+                </button>
+              </div>
+              <div className="ai-progress-track">
+                <div className="ai-progress-fill" style={{ width: `${Math.max(8, progressPct)}%` }} />
               </div>
             </div>
           )}
@@ -390,12 +574,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose,
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn-secondary" onClick={onClose}>
+          <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
             {t.cancel}
           </button>
-          <button type="button" className="btn-primary" onClick={runImport} disabled={busy}>
-            {busy && <Loader2 size={14} className="spin" />}
-            {tab === 'llm' && !llmDraftJson ? t.generateDraftJson : t.importIntoLibrary}
+          <button type="button" className="btn-primary" onClick={() => void runImport()} disabled={busy}>
+            {busy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+            {tab === 'json'
+              ? t.importIntoLibrary
+              : isDe
+                ? 'Importieren & 3D generieren'
+                : 'Import & Generate 3D'}
           </button>
         </div>
       </div>

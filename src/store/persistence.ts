@@ -197,7 +197,13 @@ export interface HttpFetchResult {
  */
 export async function smartFetch(
   url: string,
-  options?: { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string> }
+  options?: {
+    method?: 'GET' | 'POST';
+    body?: string;
+    headers?: Record<string, string>;
+    timeoutSecs?: number;
+    signal?: AbortSignal;
+  }
 ): Promise<HttpFetchResult> {
   if (isTauriRuntime()) {
     const res = await tauriInvoke<{ status: number; body: string; content_type: string }>('fetch_url', {
@@ -205,18 +211,101 @@ export async function smartFetch(
       method: options?.method ?? 'GET',
       body: options?.body ?? null,
       headers: options?.headers ?? null,
+      timeoutSecs: options?.timeoutSecs ?? null,
     });
     return { status: res.status, body: res.body, contentType: res.content_type };
   }
 
-  const resp = await fetch(url, {
-    method: options?.method ?? 'GET',
-    headers: options?.headers,
-    body: options?.body,
+  const controller = !options?.signal && options?.timeoutSecs ? new AbortController() : null;
+  const timer =
+    controller && options?.timeoutSecs
+      ? window.setTimeout(() => controller.abort(), options.timeoutSecs * 1000)
+      : null;
+
+  try {
+    const resp = await fetch(url, {
+      method: options?.method ?? 'GET',
+      headers: options?.headers,
+      body: options?.body,
+      signal: options?.signal ?? controller?.signal,
+    });
+    return {
+      status: resp.status,
+      body: await resp.text(),
+      contentType: resp.headers.get('content-type') ?? '',
+    };
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches an external image URL as a data:image/...;base64,... string via the CORS-free Rust bridge
+ * (with browser fetch + blob fallback when running in web dev mode).
+ */
+export async function fetchImageBase64(url: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<string>('fetch_image_base64', { url });
+  }
+
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed fetching image (HTTP ${resp.status})`);
+  }
+  const blob = await resp.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed converting image blob to base64'));
+    };
+    reader.onerror = () => reject(new Error('FileReader error converting image'));
+    reader.readAsDataURL(blob);
   });
-  return {
-    status: resp.status,
-    body: await resp.text(),
-    contentType: resp.headers.get('content-type') ?? '',
-  };
+}
+
+export async function getSetting(key: string): Promise<string | null> {
+  if (isTauriRuntime()) {
+    try {
+      const val = await tauriInvoke<string | null>('get_setting', { key });
+      if (val !== null) return val;
+    } catch {
+      // fallback to localStorage
+    }
+  }
+  try {
+    return localStorage.getItem(`tear3d.setting.${key}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function setSetting(key: string, value: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriInvoke('set_setting', { key, value });
+    } catch {
+      // fallback
+    }
+  }
+  try {
+    localStorage.setItem(`tear3d.setting.${key}`, value);
+  } catch {
+    // ignore
+  }
+}
+
+export interface LaunchTerminalResult {
+  alreadyRunning: boolean;
+  launched: boolean;
+  message: string;
+}
+
+export async function launchLocalLlmTerminal(command?: string): Promise<LaunchTerminalResult> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<LaunchTerminalResult>('launch_local_llm_terminal', {
+      command: command?.trim() || null,
+    });
+  }
+  throw new Error('BROWSER_MODE_NO_TERMINAL');
 }

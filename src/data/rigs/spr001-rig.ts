@@ -254,9 +254,6 @@ const BASE_PARTS_MAP: Record<string, RepairPart> = {
     layer: 4,
     removedAtStep: 99,
     liftVector: [0, 1.45, -0.35],
-    hingePivot: [0, 0, -3.75],
-    hingeAxis: 'x',
-    hingeAngleDeg: -52,
     meshUrl: '/assets/models/spr001_motherboard.glb',
     meshScale: 100,
     position: [0, 0.32, 0],
@@ -423,9 +420,6 @@ const BASE_PARTS_MAP: Record<string, RepairPart> = {
     layer: 6,
     removedAtStep: 99,
     liftVector: [0, 1.8, -0.3],
-    hingePivot: [0, 0, -4.65],
-    hingeAxis: 'x',
-    hingeAngleDeg: -108,
     meshUrl: '/assets/models/spr001_lower_shell.glb',
     meshScale: 100,
     position: [0, 0.96, 0],
@@ -1134,7 +1128,7 @@ export const SPR001_ANIM_PRESETS = {
     part_lower_shell: {
       hingePivot: [0, 0, -4.65],
       hingeAxis: 'x',
-      hingeAngleDeg: -108,
+      hingeAngleDeg: -110,
     },
   } satisfies Record<string, PartAnimationConfig>,
 
@@ -1161,7 +1155,7 @@ export const SPR001_ANIM_PRESETS = {
 
   upperCoverSlide: {
     part_upper_cover: {
-      slideVector: [0, -0.35, 1.35],
+      slideVector: [0, 0.0, 2.25],
     },
   } satisfies Record<string, PartAnimationConfig>,
 };

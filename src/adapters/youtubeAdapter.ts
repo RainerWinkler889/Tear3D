@@ -1,10 +1,8 @@
-import { RepairGuide, RepairScrew, RepairStep } from '../types/repair';
+import { RepairGuide, RepairStep } from '../types/repair';
+import { applyDeterministicSpatialLayout } from '../utils/deviceArchetypes';
 import {
-  buildDefaultSchematicParts,
-  extractScrewsForStep,
   extractToolsFromText,
   extractWarningsFromText,
-  inferTargetParts,
   normalizeImportedGuide,
   slugify,
 } from './index';
@@ -38,7 +36,6 @@ export function importFromYouTubeNotes(params: {
   transcriptOrNotes: string;
 }): RepairGuide {
   const videoId = extractYouTubeVideoId(params.url.trim());
-  const parts = buildDefaultSchematicParts();
   const lines = params.transcriptOrNotes
     .split('\n')
     .map((l) => l.trim())
@@ -85,14 +82,9 @@ export function importFromYouTubeNotes(params: {
     }
   }
 
-  const allScrews: RepairScrew[] = [];
-  const total = Math.max(1, grouped.length - 1);
-
   const steps: RepairStep[] = grouped.map((g, idx) => {
     const stepId = `yt_step_${idx + 1}`;
     const combined = g.lines.join(' ');
-    const stepScrews = extractScrewsForStep(combined, stepId, idx);
-    allScrews.push(...stepScrews);
     const deepUrl = videoId
       ? `https://youtu.be/${videoId}?t=${g.sec}`
       : params.url.trim() || undefined;
@@ -103,10 +95,10 @@ export function importFromYouTubeNotes(params: {
       phase: `Video @ ${formatSeconds(g.sec)}`,
       title: `[${formatSeconds(g.sec)}] ${g.lines[0].slice(0, 68)}`,
       instructions: g.lines,
-      targetIds: inferTargetParts(combined, parts),
-      screwIds: stepScrews.map((s) => s.id),
-      cameraPose: { position: [0, 11.4, 9.0], target: [0, 0.5, 0] },
-      explosionFactor: Number((0.1 + (idx / total) * 0.85).toFixed(2)),
+      targetIds: [],
+      screwIds: [],
+      cameraPose: { position: [4.8, 14.2, 13.0], target: [0, 0.3, 0] },
+      explosionFactor: 0,
       tools: extractToolsFromText(combined),
       warnings: extractWarningsFromText(combined),
       sourceRef: {
@@ -117,11 +109,11 @@ export function importFromYouTubeNotes(params: {
     };
   });
 
-  return normalizeImportedGuide({
+  const normalized = normalizeImportedGuide({
     id: `yt-${videoId || slugify(params.title)}-${Date.now().toString(36)}`,
     title: params.title.trim() || 'YouTube Teardown Notes',
     summary: 'Imported from YouTube video transcript / chapter timestamps.',
-    geometryAccuracy: 'schematic',
+    geometryAccuracy: 'hybrid-schematic',
     device: {
       manufacturer: (params.deviceName || 'Unknown').split(' ')[0] || 'Unknown',
       name: params.deviceName?.trim() || params.title.trim() || 'Device',
@@ -136,8 +128,10 @@ export function importFromYouTubeNotes(params: {
         verified: false,
       },
     ],
-    parts,
-    screws: allScrews,
+    parts: [],
+    screws: [],
     steps,
   });
+
+  return applyDeterministicSpatialLayout(normalized);
 }

@@ -747,5 +747,5 @@ export const SEED_SPR001_LOWER_LCD_GUIDE: RepairGuide = {
       referenceImageUrl: 'https://guide-images.cdn.ifixit.com/igi/HxpKcPtAmqLMHGVT.medium',
     },
   ],
-  updatedAt: '2027-01-01T22:00:00.000Z',
+  updatedAt: '2027-01-01T23:30:00.000Z',
 };

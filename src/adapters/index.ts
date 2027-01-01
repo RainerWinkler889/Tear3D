@@ -82,39 +82,54 @@ export function buildDefaultSchematicParts(): RepairPart[] {
 export function extractWarningsFromText(text: string): StepWarning[] {
   const warnings: StepWarning[] = [];
   const lower = text.toLowerCase();
-  if (/(zif|latch|flap|bail|connector clip)/.test(lower)) {
+  const isDe =
+    /\b(schraube|schrauben|akku|gehäuse|bodenplatte|entfernen|abheben|lösen|vorsichtig|flachbandkabel|stecker|kante|scharnier|rückseite|öffnen|umdrehen|gummifuß|klebestreifen)\b/.test(
+      lower
+    );
+
+  if (/(zif|latch|flap|bail|connector clip|verriegelung|klappe|bügel)/.test(lower)) {
     warnings.push({
       severity: 'danger',
       category: 'zif-clip',
-      message: 'Fragile ZIF connector latch mentioned — lift gently with a flat plastic spudger.',
+      message: isDe
+        ? 'Empfindliche ZIF-Verriegelung erkannt — Klappe behutsam mit einem flachen Kunststoff-Spudger anheben.'
+        : 'Fragile ZIF connector latch mentioned — lift gently with a flat plastic spudger.',
     });
   }
-  if (/(ribbon|flex cable|tear|rip|shear|hinge cable)/.test(lower)) {
+  if (/(ribbon|flex cable|tear|rip|shear|hinge cable|flachbandkabel|abreiß|reiß|knick)/.test(lower)) {
     warnings.push({
       severity: 'danger',
       category: 'ribbon-tear',
-      message: 'Delicate flex ribbon hazard — open slowly and disconnect before pulling parts clear.',
+      message: isDe
+        ? 'Abrissgefahr bei Flachbandkabeln — Gehäuse langsam öffnen und Kabel spannungsfrei trennen.'
+        : 'Delicate flex ribbon hazard — open slowly and disconnect before pulling parts clear.',
     });
   }
-  if (/(hidden|rubber|bumper|underneath|sticker|foot)/.test(lower) && /screw/.test(lower)) {
+  if (/(hidden|rubber|bumper|underneath|sticker|foot|gummifuß|versteckt|unter)/.test(lower) && /(screw|schraube)/.test(lower)) {
     warnings.push({
       severity: 'caution',
       category: 'hidden-screw',
-      message: 'Hidden screw detected — check under rubber bumpers, feet, or labels.',
+      message: isDe
+        ? 'Versteckte Schraube erkannt — unter Gummifüßen, Abdeckungen oder Aufklebern prüfen.'
+        : 'Hidden screw detected — check under rubber bumpers, feet, or labels.',
     });
   }
-  if (/(adhesive|heat|glue|pry|tape)/.test(lower)) {
+  if (/(adhesive|heat|glue|pry|tape|klebestreifen|kleber|erwärm|hebeln)/.test(lower)) {
     warnings.push({
       severity: 'caution',
       category: 'adhesive',
-      message: 'Adhesive bond noted — work slowly around corners to avoid cracking glass or tearing flex cables.',
+      message: isDe
+        ? 'Klebeverbindung erkannt — langsam und gleichmäßig lösen, um Glasbruch oder Kabelrisse zu vermeiden.'
+        : 'Adhesive bond noted — work slowly around corners to avoid cracking glass or tearing flex cables.',
     });
   }
-  if (/(upside-down|orientation|polarity|short|insulation|kapton)/.test(lower)) {
+  if (/(upside-down|orientation|polarity|short|insulation|kapton|kurzschluss|polung|ausrichtung|isolier)/.test(lower)) {
     warnings.push({
       severity: 'danger',
       category: 'polarity',
-      message: 'Orientation or electrical insulation warning — document orientation before removal.',
+      message: isDe
+        ? 'Ausrichtungs- oder Isolationshinweis — exakte Orientierung vor dem Ausbau dokumentieren.'
+        : 'Orientation or electrical insulation warning — document orientation before removal.',
     });
   }
   return warnings;
@@ -123,18 +138,20 @@ export function extractWarningsFromText(text: string): StepWarning[] {
 export function extractToolsFromText(text: string): string[] {
   const tools = new Set<string>();
   const checks: [RegExp, string][] = [
+    [/pentalobe\s*p?5|\bp5\b/i, 'Pentalobe P5 Screwdriver'],
+    [/pentalobe\s*p?2|\bp2\b/i, 'Pentalobe P2 Screwdriver'],
     [/jis\s*#?00|jis\s*00/i, 'JIS #00 Screwdriver'],
     [/phillips\s*#?000|ph000/i, 'Phillips #000 Screwdriver'],
-    [/phillips\s*#?00|ph00/i, 'Phillips #00 Screwdriver'],
+    [/phillips\s*#?00|ph00|kreuzschlitz/i, 'Phillips #00 Screwdriver'],
     [/phillips\s*#?0\b|ph0\b/i, 'Phillips #0 Screwdriver'],
     [/tri-?point|tri-?wing|y000|y00/i, 'Tri-Point Y000 Screwdriver'],
-    [/torx\s*t\d+|t[3-9]\b/i, 'Torx Precision Driver'],
-    [/spudger/i, 'Plastic Spudger'],
-    [/opening tool|pry tool|guitar pick|plectrum/i, 'Plastic Opening Tool'],
-    [/tweezer/i, 'Fine Tweezers'],
-    [/heat gun|iOpener|hair dryer/i, 'Heat Source / iOpener'],
-    [/suction/i, 'Suction Handle'],
-    [/isopropyl|ipa|alcohol/i, 'Isopropyl Alcohol (90%+)'],
+    [/torx\s*t(\d+)|\bt([3-9])\b/i, 'Torx Precision Driver'],
+    [/spudger|hebelwerkzeug/i, 'Plastic Spudger'],
+    [/opening tool|pry tool|guitar pick|plectrum|öffnungswerkzeug|plektrum/i, 'Plastic Opening Tool'],
+    [/tweezer|pinzette/i, 'Fine Tweezers'],
+    [/heat gun|iOpener|hair dryer|heißluft|fön/i, 'Heat Source / iOpener'],
+    [/suction|saugnapf|saugheber/i, 'Suction Handle'],
+    [/isopropyl|ipa|alcohol|alkohol/i, 'Isopropyl Alcohol (90%+)'],
   ];
   for (const [re, label] of checks) {
     if (re.test(text)) tools.add(label);

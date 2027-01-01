@@ -12,7 +12,7 @@ import {
   SPR001_SHARED_STEPS,
 } from './seed-spr001-lower-lcd';
 
-const SUITE_STAMP = '2027-01-01T22:05:00.000Z';
+const SUITE_STAMP = '2027-01-01T23:30:00.000Z';
 
 // 2. Battery (SPR-003) Replacement — iFixit #25068 (3 focused steps)
 const batteryRig = buildSpr001Rig({
@@ -796,10 +796,10 @@ export const SEED_SPR001_UPPER_LCD_GUIDE: RepairGuide = {
         'Remove the four 4.3 mm Phillips #00 screws recessed beneath the rubber pads.',
       ],
       reassemblyNotes: ['Press all four rubber screw pads flush into the corner recesses after tightening the 4.3 mm bezel screws.'],
-      targetIds: ['part_upper_bezel_pads', 'part_upper_lid'],
+      targetIds: ['part_upper_bezel_pads', 'part_upper_lid', 'part_front_frame'],
       screwIds: ['scr_ul_1', 'scr_ul_2', 'scr_ul_3', 'scr_ul_4'],
-      removedPartIds: [...POST_MB_REMOVED, 'part_front_frame', 'part_lower_lcd', 'part_lcd_insulation', 'part_digitizer'],
-      cameraPose: { position: [5.5, 13.5, 12.8], target: [0, 0.0, 0] },
+      removedPartIds: [...POST_MB_REMOVED, 'part_lower_lcd', 'part_lcd_insulation', 'part_digitizer'],
+      cameraPose: { position: [2.8, 9.6, 18.2], target: [0, 3.3, -1.8] },
       explosionFactor: 0,
       isolatedBenchView: true,
       tools: ['Tweezers', 'Phillips #00 / JIS #00'],
@@ -827,14 +827,20 @@ export const SEED_SPR001_UPPER_LCD_GUIDE: RepairGuide = {
         'Lift the unclipped outer top shell completely off the upper frame.',
       ],
       reassemblyNotes: ['Set the outer cover ~2 mm below the hinge, press flat, and slide upward until all perimeter tabs click flush.'],
-      targetIds: ['part_upper_cover', 'part_upper_lid'],
+      targetIds: [
+        'part_upper_cover',
+        'part_upper_lid',
+        'part_upper_lcd',
+        'part_speakers_flex',
+        'part_camera_flex',
+      ],
       removedPartIds: [...POST_MB_REMOVED, 'part_front_frame', 'part_lower_lcd', 'part_lcd_insulation', 'part_digitizer', 'part_upper_bezel_pads'],
-      cameraPose: { position: [5.2, 13.8, 12.8], target: [0, 0.2, 0.3] },
+      cameraPose: { position: [4.8, 14.2, 13.4], target: [0, 0.25, 0.5] },
       explosionFactor: 0,
       isolatedBenchView: true,
       partAnimations: {
         part_upper_cover: {
-          slideVector: [0, 0.12, 1.45],
+          slideVector: [0, 0.0, 2.35],
         },
       },
       tools: ['Plastic Opening Tool'],

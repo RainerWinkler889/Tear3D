@@ -1,11 +1,9 @@
 import { smartFetch } from '../store/persistence';
-import { RepairGuide, RepairScrew, RepairStep } from '../types/repair';
+import { RepairGuide, RepairStep } from '../types/repair';
+import { applyDeterministicSpatialLayout } from '../utils/deviceArchetypes';
 import {
-  buildDefaultSchematicParts,
-  extractScrewsForStep,
   extractToolsFromText,
   extractWarningsFromText,
-  inferTargetParts,
   normalizeImportedGuide,
   slugify,
 } from './index';
@@ -65,7 +63,6 @@ export function parseMarkdownOrTextGuide(params: {
   sourceType?: 'repair-wiki' | 'consolemods' | 'manual' | 'custom';
   rawText: string;
 }): RepairGuide {
-  const parts = buildDefaultSchematicParts();
   const lines = params.rawText
     .split('\n')
     .map((l) => l.trim())
@@ -80,7 +77,9 @@ export function parseMarkdownOrTextGuide(params: {
   let current: Section | null = null;
 
   for (const line of lines) {
-    const headingMatch = line.match(/^#{1,4}\s+(.+)$/) || line.match(/^(?:Step\s+\d+[:.-]?|\d+\.)\s+(.+)$/i);
+    const headingMatch =
+      line.match(/^#{1,4}\s+(.+)$/) ||
+      line.match(/^(?:(?:Step|Schritt)\s+\d+[:.-]?|\d+\.)\s+(.+)$/i);
     if (headingMatch) {
       if (current && current.bullets.length > 0) sections.push(current);
       current = { title: headingMatch[1].trim(), bullets: [] };
@@ -103,29 +102,23 @@ export function parseMarkdownOrTextGuide(params: {
     sections.push(current);
   }
 
-  const allScrews: RepairScrew[] = [];
-  const total = Math.max(1, sections.length - 1);
-
   const steps: RepairStep[] = sections.map((sec, idx) => {
     const stepId = `gen_step_${idx + 1}`;
     const combined = `${sec.title} ${sec.bullets.join(' ')}`;
-    const stepScrews = extractScrewsForStep(combined, stepId, idx);
-    allScrews.push(...stepScrews);
     return {
       id: stepId,
       index: idx,
       title: sec.title,
       instructions: sec.bullets,
-      targetIds: inferTargetParts(combined, parts),
-      screwIds: stepScrews.map((s) => s.id),
-      cameraPose: {
-        position: [idx % 2 === 0 ? 2 : -2, 11.2, 8.8],
-        target: [0, 0.5, 0],
-      },
-      explosionFactor: Number((0.1 + (idx / total) * 0.85).toFixed(2)),
+      targetIds: [],
+      screwIds: [],
+      cameraPose: { position: [5.2, 14.8, 13.4], target: [0, 0.3, 0] },
+      explosionFactor: 0,
       tools: extractToolsFromText(combined),
       warnings: extractWarningsFromText(combined),
-      sourceRef: params.sourceUrl ? { label: params.sourceType || 'Reference', url: params.sourceUrl } : undefined,
+      sourceRef: params.sourceUrl
+        ? { label: params.sourceType || 'Reference', url: params.sourceUrl }
+        : undefined,
     };
   });
 
@@ -137,10 +130,10 @@ export function parseMarkdownOrTextGuide(params: {
         ? 'consolemods'
         : 'manual');
 
-  return normalizeImportedGuide({
+  const normalized = normalizeImportedGuide({
     id: `${slugify(params.title)}-${Date.now().toString(36)}`,
     title: params.title || 'Imported Text Guide',
-    geometryAccuracy: 'schematic',
+    geometryAccuracy: 'hybrid-schematic',
     device: {
       manufacturer: (params.deviceName || 'Unknown').split(' ')[0] || 'Unknown',
       name: params.deviceName || params.title || 'Device',
@@ -155,10 +148,12 @@ export function parseMarkdownOrTextGuide(params: {
         verified: false,
       },
     ],
-    parts,
-    screws: allScrews,
+    parts: [],
+    screws: [],
     steps,
   });
+
+  return applyDeterministicSpatialLayout(normalized);
 }
 
 export async function importFromGenericUrl(params: {

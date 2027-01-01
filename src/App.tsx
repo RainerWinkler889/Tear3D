@@ -33,6 +33,8 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { StepScrubber } from './components/StepScrubber';
 import { ImportModal } from './components/ImportModal';
 import { StepEditorDrawer } from './components/StepEditorDrawer';
+import { LocalAiBar } from './components/LocalAiBar';
+import { useLocalAiStatus } from './store/localAi';
 
 export const App: React.FC = () => {
   const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
@@ -52,6 +54,7 @@ export const App: React.FC = () => {
   const [cameraResetNonce, setCameraResetNonce] = useState<number>(0);
   const [screwStates, setScrewStates] = useState<Record<string, ScrewStatus>>({});
   const [ribbonStates, setRibbonStates] = useState<Record<string, RibbonStatus>>({});
+  const localAi = useLocalAiStatus();
 
   const t = UI_STRINGS[locale];
 
@@ -376,6 +379,7 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
+          <LocalAiBar ai={localAi} locale={locale} compact />
           <div className="locale-switcher" role="group" aria-label="Language">
             <button
               type="button"
@@ -489,6 +493,7 @@ export const App: React.FC = () => {
       <ImportModal
         open={importOpen}
         locale={locale}
+        localAi={localAi}
         onClose={() => setImportOpen(false)}
         onImportGuide={handleImportGuide}
       />

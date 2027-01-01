@@ -29,6 +29,7 @@ import {
 import { SPR001_MB_SCREW_XZ } from '../data/rigs/spr001-rig';
 import { getProceduralTextures, ProceduralTexturePack } from '../utils/proceduralTextures';
 import { Locale, translateLatchSide, UI_STRINGS } from '../i18n/translations';
+import { ArchetypePartMesh } from './ArchetypePartMesh';
 
 export interface SelectedObject {
   type: 'part' | 'screw' | 'hotspot';
@@ -249,13 +250,11 @@ const DynamicShoulderCables: React.FC<{
 
   const visible = useMemo(() => {
     if (!lowerShell) return false;
-    const stepNum = activeStep.index + 1;
-    const isShellActive =
-      lowerShell.removedAtStep === stepNum || activeStep.targetIds.includes('part_lower_shell');
+    const hasBookFoldAnim = Boolean(activeStep.partAnimations?.['part_lower_shell']?.hingeAngleDeg);
     const hasShoulderTargets =
       activeStep.targetIds.includes('ribbon_l_shoulder') ||
       activeStep.targetIds.includes('ribbon_r_shoulder');
-    return isShellActive && hasShoulderTargets;
+    return hasBookFoldAnim && hasShoulderTargets;
   }, [lowerShell, activeStep]);
 
   const animCfg = useMemo(
@@ -298,7 +297,7 @@ const DynamicShoulderCables: React.FC<{
   useFrame((state) => {
     if (!visible || !lowerShell) return;
     const wave = Math.sin(state.clock.elapsedTime * 1.8) * 3.0;
-    const targetDeg = (animCfg.hingeAngleDeg ?? -108) + (reassemblyMode ? 12 - wave : wave);
+    const targetDeg = (animCfg.hingeAngleDeg ?? -110) + (reassemblyMode ? 12 - wave : wave);
     const rad = THREE.MathUtils.degToRad(targetDeg);
     const pivotLocal = animCfg.hingePivot ?? [0, 0, -4.65];
 
@@ -572,6 +571,13 @@ const CameraRig: React.FC<{
       targetBox.expandByPoint(tmp);
     }
 
+    if (activeStep.id === 'ul_step_11_bezel_screws') {
+      deviceBox.expandByPoint(new THREE.Vector3(-8.0, -0.5, -5.2));
+      deviceBox.expandByPoint(new THREE.Vector3(8.0, 8.8, 4.8));
+      targetBox.expandByPoint(new THREE.Vector3(-7.4, 0.5, -5.0));
+      targetBox.expandByPoint(new THREE.Vector3(7.4, 8.4, 1.0));
+    }
+
     const deviceSphere = new THREE.Sphere();
     deviceBox.getBoundingSphere(deviceSphere);
 
@@ -608,9 +614,10 @@ const CameraRig: React.FC<{
       );
       if (hintDir.lengthSq() > 0.1) {
         hintDir.normalize();
-        hintDir.y = Math.max(0.54, Math.min(0.88, hintDir.y));
+        const isFrontClamshell = activeStep.id === 'ul_step_11_bezel_screws';
+        hintDir.y = Math.max(isFrontClamshell ? 0.24 : 0.54, Math.min(0.88, hintDir.y));
         hintDir.normalize();
-        dir.lerp(hintDir, 0.58).normalize();
+        dir.lerp(hintDir, isFrontClamshell ? 0.88 : 0.58).normalize();
       }
     }
 
@@ -1262,6 +1269,11 @@ const HybridPartNode: React.FC<{
 
   const isRemoved = lifecycle === 'removed';
   const isActive = lifecycle === 'active';
+  const stepNum = activeStep.index + 1;
+  const hasExplicitStepAnim = Boolean(activeStep.partAnimations?.[part.id]);
+  const isScheduledRemovalStep =
+    typeof part.removedAtStep !== 'number' || part.removedAtStep === stepNum;
+  const shouldAnimateAction = isActive && (hasExplicitStepAnim || isScheduledRemovalStep);
   const isGhost = (xrayMode && !isActive && !isSelected) || (isRemoved && showRemovedGhost);
   const baseOpacity = part.opacity ?? 1;
 
@@ -1285,13 +1297,13 @@ const HybridPartNode: React.FC<{
     if (activeStep.isolatedBenchView) {
       if (part.id === 'part_lower_lcd') return new THREE.Vector3(0, -0.1, 0.25);
       if (part.id === 'part_digitizer') return new THREE.Vector3(0, 0.24, 0.25);
-      // Isolated Upper Clamshell Lid bench views (Upper LCD Guide Steps 11–14)
-      if (part.id === 'part_upper_lid') return new THREE.Vector3(0, -0.25, 0);
+      // Isolated Upper Clamshell Lid bench views (Upper LCD Guide Steps 12–14)
+      if (part.id === 'part_upper_lid') return new THREE.Vector3(0, -0.18, 0);
       if (part.id === 'part_upper_bezel_pads') return new THREE.Vector3(0, 0.22, 0);
-      if (part.id === 'part_upper_cover') return new THREE.Vector3(0, 0.28, 0);
-      if (part.id === 'part_upper_lcd') return new THREE.Vector3(0, 0.14, 0.1);
-      if (part.id === 'part_speakers_flex') return new THREE.Vector3(0, 0.34, -0.35);
-      if (part.id === 'part_camera_flex') return new THREE.Vector3(0, 0.36, -3.1);
+      if (part.id === 'part_upper_cover') return new THREE.Vector3(0, 0.56, 0);
+      if (part.id === 'part_upper_lcd') return new THREE.Vector3(0, 0.06, 0.25);
+      if (part.id === 'part_speakers_flex') return new THREE.Vector3(0, 0.26, -0.15);
+      if (part.id === 'part_camera_flex') return new THREE.Vector3(0, 0.28, -3.35);
     }
     return new THREE.Vector3(
       part.position[0] + part.explodedOffset[0] * explosion,
@@ -1320,13 +1332,24 @@ const HybridPartNode: React.FC<{
         target.x += liftVec[0] * 1.85;
         target.y += liftVec[1] * 2.15;
         target.z += liftVec[2] * 1.85;
-      } else if (isActive) {
+      } else if (shouldAnimateAction) {
         if (hasSlide && animCfg.slideVector) {
-          // Smooth directional slide animation (e.g. SD card sliding out of side slot!)
-          const slideFactor = reassemblyMode ? 0.15 + (1 - wave) * 0.72 : 0.45 + wave * 0.55;
-          target.x += animCfg.slideVector[0] * slideFactor;
-          target.y += animCfg.slideVector[1] * slideFactor;
-          target.z += animCfg.slideVector[2] * slideFactor;
+          if (part.id === 'part_upper_cover') {
+            // 2-stage parallel slide (~2 mm away from hinge) -> gentle lift off revealing internal cavity
+            const rawPhase = (state.clock.elapsedTime * 0.45) % 1;
+            const p = reassemblyMode ? 1 - rawPhase : rawPhase;
+            const slideT = Math.min(1, p / 0.58);
+            const liftT = Math.max(0, (p - 0.58) / 0.42);
+            target.x += animCfg.slideVector[0] * slideT;
+            target.y += liftT * 0.72;
+            target.z += animCfg.slideVector[2] * slideT;
+          } else {
+            // Smooth directional slide animation (e.g. SD card sliding out of side slot!)
+            const slideFactor = reassemblyMode ? 0.15 + (1 - wave) * 0.72 : 0.45 + wave * 0.55;
+            target.x += animCfg.slideVector[0] * slideFactor;
+            target.y += animCfg.slideVector[1] * slideFactor;
+            target.z += animCfg.slideVector[2] * slideFactor;
+          }
         } else if (hasHinge) {
           // Keep hinged part anchored near its hinge pivot (gentle clearance lift for IR/Wi-Fi/MB)
           const tinyClearance =
@@ -1354,12 +1377,12 @@ const HybridPartNode: React.FC<{
       animPosRef.current.lerp(target, Math.min(1, delta * 7.2));
       outerRef.current.position.copy(animPosRef.current);
 
-      // Apply smooth pivot-based hinge/book-fold rotation
+      // Apply smooth pivot-based hinge/book-fold rotation ONLY when part is actually animating
       if (pivotRef.current) {
         let goalX = 0;
         let goalY = 0;
         let goalZ = 0;
-        if (isActive && hasHinge && animCfg.hingeAxis && typeof animCfg.hingeAngleDeg === 'number') {
+        if (shouldAnimateAction && hasHinge && animCfg.hingeAxis && typeof animCfg.hingeAngleDeg === 'number') {
           const gentleBreath = Math.sin(state.clock.elapsedTime * 1.8) * 3.0;
           const deg = reassemblyMode
             ? animCfg.hingeAngleDeg * 0.65 - gentleBreath
@@ -1402,6 +1425,19 @@ const HybridPartNode: React.FC<{
 
   const renderProcedural = () => {
     const [sx, sy, sz] = part.size;
+
+    // Parametric 3D Device Archetype parts (imported laptops, phones, tablets, controllers, handhelds, consoles)
+    if (part.id.startsWith('arch_') && part.kind !== 'zif' && part.kind !== 'ribbon') {
+      return (
+        <ArchetypePartMesh
+          part={part}
+          textures={textures}
+          outlineColor={outlineColor}
+          isGhost={isGhost}
+          effectiveOpacity={effectiveOpacity}
+        />
+      );
+    }
 
     // Blue full-size SD Memory Card with notched corner & gold write-protect switch
     if (part.id === 'part_sd_card') {
@@ -1743,57 +1779,222 @@ const HybridPartNode: React.FC<{
       );
     }
 
-    // Upper LCD Panel / Stereo Speakers / Camera Flex / Upper Bezel Pads (for Upper LCD Guide #25070)
+    // Open internal Upper-Lid Cavity Tray (Upper LCD Guide Steps 12–14)
+    if (part.id === 'part_upper_lid' && activeStep.isolatedBenchView) {
+      return (
+        <group>
+          {/* Recessed inner bezel floor */}
+          <mesh position={[0, -0.18, 0]} receiveShadow>
+            <boxGeometry args={[15.4, 0.16, 9.1]} />
+            <meshStandardMaterial color="#181e2a" metalness={0.18} roughness={0.56} transparent={isGhost} opacity={effectiveOpacity} />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          {/* Perimeter cavity walls (top, bottom, left, right) */}
+          <mesh position={[0, 0.12, -4.45]} castShadow>
+            <boxGeometry args={[15.4, 0.56, 0.34]} />
+            <meshStandardMaterial color="#232b3b" metalness={0.22} roughness={0.46} />
+          </mesh>
+          <mesh position={[0, 0.12, 4.45]} castShadow>
+            <boxGeometry args={[15.4, 0.56, 0.34]} />
+            <meshStandardMaterial color="#232b3b" metalness={0.22} roughness={0.46} />
+          </mesh>
+          <mesh position={[-7.55, 0.12, 0]} castShadow>
+            <boxGeometry args={[0.34, 0.56, 9.1]} />
+            <meshStandardMaterial color="#232b3b" metalness={0.22} roughness={0.46} />
+          </mesh>
+          <mesh position={[7.55, 0.12, 0]} castShadow>
+            <boxGeometry args={[0.34, 0.56, 9.1]} />
+            <meshStandardMaterial color="#232b3b" metalness={0.22} roughness={0.46} />
+          </mesh>
+          {/* Moulded internal LCD framing ribs */}
+          {[-5.75, 5.75].map((x, i) => (
+            <mesh key={i} position={[x, 0.02, 0.25]}>
+              <boxGeometry args={[0.16, 0.24, 6.9]} />
+              <meshStandardMaterial color="#121722" roughness={0.74} />
+            </mesh>
+          ))}
+          {/* Prominent Left & Right Hinge Barrels along -Z (with metallic right clutch barrel for coiled ribbon!) */}
+          <mesh position={[-5.1, 0.05, -4.68]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.56, 0.56, 3.2, 20]} />
+            <meshStandardMaterial color="#202736" metalness={0.26} roughness={0.44} />
+          </mesh>
+          <group position={[5.15, 0.05, -4.68]}>
+            <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+              <cylinderGeometry args={[0.58, 0.58, 3.3, 20]} />
+              <meshStandardMaterial color="#252e40" metalness={0.3} roughness={0.4} />
+            </mesh>
+            {/* Metallic silver right hinge clutch ring & ribbon pass-through slot */}
+            <mesh position={[-0.75, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.61, 0.61, 0.42, 20]} />
+              <meshStandardMaterial color="#cbd5e1" metalness={0.88} roughness={0.22} />
+            </mesh>
+            <mesh position={[0.25, 0.34, 0.34]}>
+              <boxGeometry args={[1.15, 0.24, 0.42]} />
+              <meshStandardMaterial color="#0b0f16" roughness={0.9} />
+            </mesh>
+          </group>
+        </group>
+      );
+    }
+
+    // Upper 3D LCD Panel with rear brushed-steel frame, white backlight diffuser cutout, & coiled hinge ribbon
     if (part.id === 'part_upper_lcd') {
       return (
         <group>
+          {/* Brushed steel upper 3D LCD outer frame */}
           <mesh castShadow={!isGhost}>
             <boxGeometry args={[sx, sy, sz]} />
-            <meshStandardMaterial color="#bfc8d4" metalness={0.82} roughness={0.26} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial
+              color="#c4cdd9"
+              metalness={0.82}
+              roughness={0.26}
+              bumpMap={textures.metalBrushedBump}
+              bumpScale={0.008}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          <mesh position={[0, sy * 0.52, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          {/* Rear Backlight Diffuser Cutout Window + Gold Kapton Backlight Flex Strip */}
+          <mesh position={[-0.35, sy * 0.51, 0.15]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[sx - 1.6, sz - 1.4]} />
+            <meshStandardMaterial color="#e6ecf5" metalness={0.14} roughness={0.38} />
+          </mesh>
+          {/* Recessed dark backlight bezel cutout & white LED edge strip */}
+          <mesh position={[-0.35, sy * 0.525, -sz * 0.34]}>
+            <boxGeometry args={[sx - 2.0, 0.03, 0.48]} />
+            <meshStandardMaterial color="#f8fafc" emissive="#93c5fd" emissiveIntensity={0.22} roughness={0.3} />
+          </mesh>
+          <mesh position={[sx * 0.38, sy * 0.525, 0.2]}>
+            <boxGeometry args={[0.95, 0.03, sz - 1.6]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8e22" metalness={0.32} roughness={0.28} />
+          </mesh>
+          {/* Glossy front 3D parallax glass visible on underside */}
+          <mesh position={[0, -sy * 0.51, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <planeGeometry args={[sx - 0.55, sz - 0.55]} />
             <meshStandardMaterial map={textures.lcdGlassDiffuse} roughness={0.08} metalness={0.2} />
           </mesh>
+          {/* Rolled Coiled Amber Kapton Ribbon exiting top-right and threading through the right hinge barrel! */}
+          <group position={[sx * 0.46, 0.06, -sz * 0.52]}>
+            {/* Flat transition leg */}
+            <mesh position={[0, 0.08, -0.58]} rotation={[-0.14, 0, 0]}>
+              <boxGeometry args={[1.15, 0.035, 1.35]} />
+              <meshStandardMaterial map={textures.kaptonDiffuse} color="#e59320" metalness={0.34} roughness={0.26} />
+            </mesh>
+            {/* Tightly rolled amber ribbon cylinder inside the right hinge barrel */}
+            <mesh position={[0.05, -0.02, -1.42]} rotation={[0, 0, Math.PI / 2]} castShadow>
+              <cylinderGeometry args={[0.34, 0.34, 1.55, 22, 1, true]} />
+              <meshStandardMaterial
+                map={textures.kaptonDiffuse}
+                color="#f59e0b"
+                metalness={0.36}
+                roughness={0.24}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            {/* Inner spiral core visual */}
+            <mesh position={[0.05, -0.02, -1.42]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.24, 0.24, 1.62, 18, 1, true]} />
+              <meshStandardMaterial color="#b45309" metalness={0.3} roughness={0.32} side={THREE.DoubleSide} />
+            </mesh>
+          </group>
         </group>
       );
     }
 
+    // Distinct Stereo Speakers (L/R), Right 3D Depth Slider PCB + Knob, & Arched Amber Flex (Steps 12–13)
     if (part.id === 'part_speakers_flex') {
       return (
         <group>
-          {/* Left & Right speaker capsules */}
-          {[-sx * 0.42, sx * 0.42].map((x, i) => (
-            <mesh key={i} position={[x, 0, 0]} castShadow={!isGhost}>
-              <boxGeometry args={[1.65, sy, 2.2]} />
-              <meshStandardMaterial color="#1f2532" metalness={0.32} roughness={0.44} transparent={isGhost} opacity={effectiveOpacity} />
+          {/* Left & Right Stereo Speaker Acoustic Enclosures with perforated speaker cones */}
+          {[-6.45, 6.45].map((x, i) => (
+            <group key={i} position={[x, 0.02, -0.1]}>
+              <mesh castShadow={!isGhost}>
+                <boxGeometry args={[1.65, 0.34, 2.55]} />
+                <meshStandardMaterial color="#1b2230" metalness={0.25} roughness={0.48} transparent={isGhost} opacity={effectiveOpacity} />
+                {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+              </mesh>
+              {/* Metallic circular speaker driver basket & copper magnet ring */}
+              <mesh position={[0, 0.18, 0.1]}>
+                <cylinderGeometry args={[0.62, 0.66, 0.06, 20]} />
+                <meshStandardMaterial color="#94a3b8" metalness={0.85} roughness={0.24} />
+              </mesh>
+              <mesh position={[0, 0.215, 0.1]}>
+                <cylinderGeometry args={[0.36, 0.36, 0.04, 18]} />
+                <meshStandardMaterial color="#b45309" metalness={0.75} roughness={0.28} />
+              </mesh>
+            </group>
+          ))}
+          {/* Right-side 3D Depth Slider Potentiometer PCB + Physical Slider Knob */}
+          <group position={[6.55, 0.06, 2.25]}>
+            <mesh castShadow={!isGhost}>
+              <boxGeometry args={[0.72, 0.14, 2.15]} />
+              <meshStandardMaterial color="#146e42" metalness={0.18} roughness={0.38} transparent={isGhost} opacity={effectiveOpacity} />
               {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
             </mesh>
-          ))}
-          {/* Connecting amber flex ribbon across the top */}
-          <mesh position={[0, 0.04, -0.75]}>
-            <boxGeometry args={[sx * 0.84, 0.04, 0.55]} />
-            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8e22" metalness={0.32} roughness={0.28} />
+            <mesh position={[0, 0.1, 0]}>
+              <boxGeometry args={[0.42, 0.12, 1.65]} />
+              <meshStandardMaterial color="#cbd5e1" metalness={0.84} roughness={0.25} />
+            </mesh>
+            <mesh position={[0.32, 0.12, -0.25]}>
+              <boxGeometry args={[0.32, 0.18, 0.44]} />
+              <meshStandardMaterial color="#38bdf8" roughness={0.38} metalness={0.2} />
+            </mesh>
+          </group>
+          {/* Arched Amber Kapton Ribbon joining Left Speaker -> Top Rail -> Right Speaker & 3D Slider */}
+          <mesh position={[0, 0.1, -2.1]}>
+            <boxGeometry args={[12.8, 0.04, 0.56]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#e59320" metalness={0.34} roughness={0.26} />
+          </mesh>
+          <mesh position={[-6.45, 0.08, -1.35]}>
+            <boxGeometry args={[0.58, 0.04, 1.55]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#e59320" metalness={0.34} roughness={0.26} />
+          </mesh>
+          <mesh position={[6.45, 0.08, -1.35]}>
+            <boxGeometry args={[0.58, 0.04, 1.55]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#e59320" metalness={0.34} roughness={0.26} />
+          </mesh>
+          {/* Tail routing from right speaker into right hinge barrel */}
+          <mesh position={[5.6, 0.06, -3.25]} rotation={[0, -0.22, 0]}>
+            <boxGeometry args={[0.68, 0.04, 2.1]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8e22" metalness={0.34} roughness={0.26} />
           </mesh>
         </group>
       );
     }
 
+    // Distinct Top-Center Camera PCB (Dual Stereoscopic Outer + Inner Selfie Lens) + Kapton Flex
     if (part.id === 'part_camera_flex') {
       return (
         <group>
+          {/* Green/dark Camera Bar PCB */}
           <mesh castShadow={!isGhost}>
-            <boxGeometry args={[sx, sy * 0.55, sz * 0.65]} />
-            <meshStandardMaterial color="#1f2634" metalness={0.35} roughness={0.38} transparent={isGhost} opacity={effectiveOpacity} />
+            <boxGeometry args={[sx, 0.14, 0.92]} />
+            <meshStandardMaterial color="#155e3d" metalness={0.22} roughness={0.36} transparent={isGhost} opacity={effectiveOpacity} />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {[-1.8, 0, 1.8].map((x, i) => (
-            <mesh key={i} position={[x, sy * 0.35, 0]}>
-              <cylinderGeometry args={[0.32, 0.34, 0.16, 18]} />
-              <meshStandardMaterial color="#0d1320" metalness={0.5} roughness={0.14} />
-            </mesh>
+          {/* Dual outer stereoscopic 3D camera modules + center inner camera module */}
+          {[-2.05, 0, 2.05].map((x, i) => (
+            <group key={i} position={[x, 0.14, 0]}>
+              <mesh castShadow={!isGhost}>
+                <boxGeometry args={[0.78, 0.24, 0.78]} />
+                <meshStandardMaterial color="#181e2a" metalness={0.35} roughness={0.36} />
+              </mesh>
+              <mesh position={[0, 0.13, 0]}>
+                <cylinderGeometry args={[0.26, 0.28, 0.08, 18]} />
+                <meshStandardMaterial color="#090d16" metalness={0.7} roughness={0.1} />
+              </mesh>
+              <mesh position={[0, 0.175, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <circleGeometry args={[0.13, 16]} />
+                <meshStandardMaterial color="#1d4ed8" metalness={0.85} roughness={0.08} />
+              </mesh>
+            </group>
           ))}
+          {/* Camera Flex Cable looping cleanly rightward toward the right hinge barrel */}
+          <mesh position={[3.85, 0.04, -0.32]} rotation={[0, -0.18, 0]}>
+            <boxGeometry args={[2.55, 0.035, 0.44]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8e22" metalness={0.34} roughness={0.26} />
+          </mesh>
         </group>
       );
     }
@@ -1946,7 +2147,7 @@ const HybridPartNode: React.FC<{
   const latchLocalized = translateLatchSide(part.latchSide, locale);
   const arrowDir: Vec3 = hasSlide && animCfg.slideVector ? animCfg.slideVector : [0, 1, 0];
   const showActionArrow =
-    isActive &&
+    shouldAnimateAction &&
     !isRemoved &&
     (part.kind === 'shell' ||
       part.kind === 'battery' ||
@@ -1960,7 +2161,9 @@ const HybridPartNode: React.FC<{
       part.id === 'part_wifi_board' ||
       part.id === 'part_volume_board' ||
       part.id === 'part_l_bumper_assy' ||
-      part.id === 'part_r_bumper_assy');
+      part.id === 'part_r_bumper_assy' ||
+      part.id === 'part_speakers_flex' ||
+      part.id === 'part_camera_flex');
 
   const arrowPos: Vec3 = hasSlide && animCfg.slideVector
     ? [
@@ -1990,7 +2193,7 @@ const HybridPartNode: React.FC<{
       {/* Nested hinge pivot group: rotates cleanly around pivotLocal without shifting the hinge axis */}
       <group ref={pivotRef} position={pivotLocal}>
         <group position={[-pivotLocal[0], -pivotLocal[1], -pivotLocal[2]]}>
-          {part.meshUrl && !glbFailed ? (
+          {part.meshUrl && !glbFailed && !(part.id === 'part_upper_lid' && activeStep.isolatedBenchView) ? (
             <Suspense fallback={renderProcedural()}>
               <SchematicGlbMesh
                 url={part.meshUrl}
@@ -2412,6 +2615,323 @@ const ImportedCustomMesh: React.FC<{ config: CustomMeshConfig; xrayMode: boolean
   );
 };
 
+/**
+ * Animated Clamshell-Open presentation for Upper LCD Step 11 (`ul_step_11_bezel_screws`).
+ * Smoothly swings the 3DS XL lid open from closed to ~108° so the FRONT inner display bezel,
+ * 4.88" 3D widescreen lens, speaker grilles, 4 recessed corner rubber covers, and 4x 4.3 mm
+ * screws face the camera directly.
+ */
+const UpperClamshellBezelStep11: React.FC<{
+  screws: RepairScrew[];
+  screwStates: Record<string, ScrewStatus>;
+  screwPinNumbers: Record<string, number>;
+  partPinNumbers: Record<string, number>;
+  selected: SelectedObject | null;
+  showLabels: boolean;
+  reassemblyMode: boolean;
+  textures: ProceduralTexturePack;
+  onSelect: (sel: SelectedObject) => void;
+}> = ({
+  screws,
+  screwStates,
+  screwPinNumbers,
+  partPinNumbers,
+  selected,
+  showLabels,
+  reassemblyMode,
+  textures,
+  onSelect,
+}) => {
+  const hingeRef = useRef<THREE.Group>(null);
+  const padsGroupRef = useRef<THREE.Group>(null);
+  const screwRefs = useRef<(THREE.Group | null)[]>([]);
+  const openProgressRef = useRef<number>(0);
+
+  const corners: { id: string; x: number; z: number }[] = useMemo(
+    () => [
+      { id: 'scr_ul_1', x: -6.4, z: -3.55 },
+      { id: 'scr_ul_2', x: 6.4, z: -3.55 },
+      { id: 'scr_ul_3', x: -6.4, z: 3.55 },
+      { id: 'scr_ul_4', x: 6.4, z: 3.55 },
+    ],
+    []
+  );
+
+  useFrame((state, delta) => {
+    openProgressRef.current = THREE.MathUtils.lerp(openProgressRef.current, 1, Math.min(1, delta * 3.4));
+    const wave = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 2.4);
+
+    if (hingeRef.current) {
+      // Hinge at rear edge z = -4.65; negative X rotation opens lid UPWARD so local -Y faces (+Z, +Y) camera!
+      const startDeg = -28;
+      const goalDeg = reassemblyMode ? -96 : -108;
+      const breath = Math.sin(state.clock.elapsedTime * 1.6) * 1.8;
+      const deg = THREE.MathUtils.lerp(startDeg, goalDeg, openProgressRef.current) + breath;
+      hingeRef.current.rotation.x = THREE.MathUtils.degToRad(deg);
+    }
+
+    if (padsGroupRef.current) {
+      // Pads peel outward along local -Y (straight toward the camera!)
+      const padPull = reassemblyMode ? 0.12 + (1 - wave) * 0.45 : 0.35 + wave * 0.55;
+      padsGroupRef.current.position.y = -0.34 - padPull;
+    }
+
+    screwRefs.current.forEach((grp) => {
+      if (!grp) return;
+      const pull = reassemblyMode ? 0.15 + (1 - wave) * 0.55 : 0.32 + wave * 0.65;
+      grp.position.y = -0.36 - pull;
+      grp.rotation.y += delta * (reassemblyMode ? -3.0 : 3.0);
+    });
+  });
+
+  const bezelSelected = selected?.type === 'part' && selected.id === 'part_upper_bezel_pads';
+  const lidSelected = selected?.type === 'part' && selected.id === 'part_upper_lid';
+
+  return (
+    <group position={[0, 0.02, 0]}>
+      {/* Lower Base Chassis resting flat on the bench (face-up so clamshell opens naturally) */}
+      <group position={[0, -0.02, 0]}>
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[15.6, 0.58, 9.3]} />
+          <meshStandardMaterial color="#1f2633" metalness={0.2} roughness={0.48} />
+        </mesh>
+        {/* Lower touchscreen bezel window */}
+        <mesh position={[0, 0.3, 0.25]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[8.6, 6.4]} />
+          <meshStandardMaterial map={textures.lcdGlassDiffuse} roughness={0.1} metalness={0.2} />
+        </mesh>
+        {/* Left Circle Pad & D-Pad */}
+        <mesh position={[-5.45, 0.32, -1.25]}>
+          <cylinderGeometry args={[1.05, 1.08, 0.12, 24]} />
+          <meshStandardMaterial color="#7a8494" roughness={0.74} />
+        </mesh>
+        <group position={[-5.45, 0.32, 1.55]}>
+          <mesh>
+            <boxGeometry args={[1.55, 0.12, 0.52]} />
+            <meshStandardMaterial color="#2b3342" roughness={0.55} />
+          </mesh>
+          <mesh>
+            <boxGeometry args={[0.52, 0.12, 1.55]} />
+            <meshStandardMaterial color="#2b3342" roughness={0.55} />
+          </mesh>
+        </group>
+        {/* Right ABXY face buttons */}
+        <group position={[5.45, 0.32, -0.35]}>
+          {[
+            [0, -0.82],
+            [0, 0.82],
+            [-0.82, 0],
+            [0.82, 0],
+          ].map(([bx, bz], i) => (
+            <mesh key={i} position={[bx, 0, bz]}>
+              <cylinderGeometry args={[0.35, 0.35, 0.12, 18]} />
+              <meshStandardMaterial color="#2d3647" roughness={0.46} />
+            </mesh>
+          ))}
+        </group>
+        {/* Select / Home / Start bar */}
+        <mesh position={[0, 0.31, 3.92]}>
+          <boxGeometry args={[7.2, 0.08, 0.45]} />
+          <meshStandardMaterial color="#333e52" roughness={0.52} />
+        </mesh>
+        {/* Hinge Barrel Knuckles along rear edge (-Z) */}
+        <mesh position={[0, 0.25, -4.65]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.54, 0.54, 14.8, 22]} />
+          <meshStandardMaterial color="#232b3b" metalness={0.28} roughness={0.42} />
+        </mesh>
+      </group>
+
+      {/* Hinged Upper Clamshell Lid — local -Y faces directly toward the user's camera! */}
+      <group ref={hingeRef} position={[0, 0.25, -4.65]}>
+        <group position={[0, 0, 4.65]}>
+          {/* Outer metallic blue lid back shell (facing +Y / away from camera) */}
+          <mesh
+            position={[0, 0.14, 0]}
+            castShadow
+            receiveShadow
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ type: 'part', id: 'part_upper_lid' });
+            }}
+          >
+            <boxGeometry args={[15.5, 0.36, 9.2]} />
+            <meshStandardMaterial color="#1d4ed8" metalness={0.4} roughness={0.3} />
+            {lidSelected && <Edges threshold={15} color="#fbbf24" />}
+          </mesh>
+
+          {/* Front Inner Display Bezel Plate (local -Y face, facing camera!) */}
+          <mesh
+            position={[0, -0.14, 0]}
+            castShadow
+            receiveShadow
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ type: 'part', id: 'part_upper_lid' });
+            }}
+          >
+            <boxGeometry args={[15.4, 0.26, 9.1]} />
+            <meshStandardMaterial color="#141923" metalness={0.14} roughness={0.38} />
+            <Edges threshold={15} color={lidSelected ? '#fbbf24' : '#38bdf8'} />
+          </mesh>
+
+          {/* Glossy Black 4.88" Upper 3D Widescreen Display Window on front inner bezel */}
+          <mesh position={[0, -0.285, 0.15]} rotation={[Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[11.2, 6.65]} />
+            <meshStandardMaterial
+              map={textures.lcdGlassDiffuse}
+              color="#ffffff"
+              metalness={0.28}
+              roughness={0.07}
+            />
+          </mesh>
+          {/* Thin glossy screen border frame */}
+          <mesh position={[0, -0.278, 0.15]} rotation={[Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[11.55, 7.0]} />
+            <meshStandardMaterial color="#090d14" roughness={0.22} metalness={0.3} />
+          </mesh>
+
+          {/* Inner top-center selfie camera pinhole */}
+          <mesh position={[0, -0.285, -3.72]} rotation={[Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.2, 16]} />
+            <meshStandardMaterial color="#1e293b" metalness={0.6} roughness={0.18} />
+          </mesh>
+
+          {/* Left & Right Perforated Stereo Speaker Grille Slits */}
+          {[-6.55, 6.55].map((sx, sIdx) => (
+            <group key={sIdx} position={[sx, -0.285, 0.15]}>
+              {[-0.7, -0.35, 0, 0.35, 0.7].map((sz, i) => (
+                <mesh key={i} position={[0, 0, sz]} rotation={[Math.PI / 2, 0, 0]}>
+                  <circleGeometry args={[0.1, 10]} />
+                  <meshStandardMaterial color="#090c12" roughness={0.9} />
+                </mesh>
+              ))}
+            </group>
+          ))}
+
+          {/* Right-side 3D Depth Slider Slot */}
+          <mesh position={[7.05, -0.285, -1.65]}>
+            <boxGeometry args={[0.16, 0.04, 1.5]} />
+            <meshStandardMaterial color="#38bdf8" roughness={0.4} />
+          </mesh>
+
+          {/* 4 Recessed Corner Screw Wells visible on front inner display bezel */}
+          {corners.map((c) => (
+            <group key={c.id} position={[c.x, -0.28, c.z]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[0.68, 0.68]} />
+                <meshStandardMaterial color="#090c12" roughness={0.92} />
+              </mesh>
+              <mesh position={[0, -0.005, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.14, 0.25, 16]} />
+                <meshStandardMaterial color="#14b8a6" emissive="#14b8a6" emissiveIntensity={0.35} />
+              </mesh>
+            </group>
+          ))}
+
+          {/* 4 Peeling Square Corner Rubber Screw Covers (`part_upper_bezel_pads`) */}
+          <group
+            ref={padsGroupRef}
+            position={[0, -0.62, 0]}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ type: 'part', id: 'part_upper_bezel_pads' });
+            }}
+          >
+            {corners.map((c) => (
+              <group key={c.id} position={[c.x, 0, c.z]}>
+                <mesh castShadow>
+                  <boxGeometry args={[0.62, 0.14, 0.62]} />
+                  <meshStandardMaterial color="#1f2533" roughness={0.88} />
+                  <Edges threshold={15} color={bezelSelected ? '#fbbf24' : '#38bdf8'} />
+                </mesh>
+                <DirectionArrowCue
+                  position={[0, -0.35, 0]}
+                  direction={[0, -1, 0]}
+                  color={reassemblyMode ? '#22c55e' : '#38bdf8'}
+                  invert={reassemblyMode}
+                  scale={0.48}
+                />
+              </group>
+            ))}
+            {showLabels && (
+              <Html position={[-6.4, -0.55, -3.55]} center zIndexRange={[20, 0]}>
+                <div
+                  className={`viewport-pin-wrap ${bezelSelected ? 'selected expanded' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect({ type: 'part', id: 'part_upper_bezel_pads' });
+                  }}
+                >
+                  <span className="viewport-pin-badge">{partPinNumbers['part_upper_bezel_pads'] ?? 1}</span>
+                </div>
+              </Html>
+            )}
+          </group>
+
+          {/* 4 Unscrewing 4.3 mm Bezel Screws (`scr_ul_1..4`) emerging straight toward the camera */}
+          {corners.map((c, idx) => {
+            const screw = screws.find((s) => s.id === c.id);
+            if (!screw) return null;
+            const status = screwStates[screw.id] ?? 'installed';
+            const isSel = selected?.type === 'screw' && selected.id === screw.id;
+            const collarColor = status === 'reinstalled' ? '#22c55e' : screw.color;
+            return (
+              <group
+                key={c.id}
+                ref={(el) => {
+                  screwRefs.current[idx] = el;
+                }}
+                position={[c.x, -0.82, c.z]}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect({ type: 'screw', id: screw.id });
+                }}
+              >
+                {/* Oriented along -Y so screw head faces the camera */}
+                <mesh position={[0, -0.1, 0]} castShadow>
+                  <cylinderGeometry args={[0.2, 0.18, 0.09, 18]} />
+                  <meshStandardMaterial color="#dce4ee" metalness={0.86} roughness={0.22} />
+                </mesh>
+                <mesh position={[0, -0.05, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                  <torusGeometry args={[0.23, 0.032, 8, 20]} />
+                  <meshStandardMaterial
+                    color={collarColor}
+                    emissive={collarColor}
+                    emissiveIntensity={0.55}
+                    roughness={0.35}
+                  />
+                </mesh>
+                <mesh position={[0, 0.16, 0]}>
+                  <cylinderGeometry args={[0.075, 0.082, 0.44, 12]} />
+                  <meshStandardMaterial color="#cbd5e1" metalness={0.88} roughness={0.28} />
+                </mesh>
+                {showLabels && (
+                  <Html position={[0, -0.52, 0]} center zIndexRange={[16, 0]}>
+                    <div
+                      className={`viewport-pin-wrap screw ${isSel ? 'selected expanded' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelect({ type: 'screw', id: screw.id });
+                      }}
+                    >
+                      <span
+                        className="viewport-pin-badge screw"
+                        style={{ borderColor: screw.color, color: screw.color }}
+                      >
+                        {screwPinNumbers[screw.id] ?? screw.label}
+                      </span>
+                    </div>
+                  </Html>
+                )}
+              </group>
+            );
+          })}
+        </group>
+      </group>
+    </group>
+  );
+};
+
 export const Viewport3D: React.FC<Viewport3DProps> = ({
   guide,
   activeStep,
@@ -2449,6 +2969,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const removedSet = useMemo(() => new Set(activeStep.removedPartIds ?? []), [activeStep]);
   const targetSet = useMemo(() => new Set(activeStep.targetIds ?? []), [activeStep]);
   const stepScrewSet = useMemo(() => new Set(activeStep.screwIds ?? []), [activeStep]);
+
+  const isUpperClamshellStep11 = activeStep.id === 'ul_step_11_bezel_screws';
 
   const partStates = useMemo(
     () =>
@@ -2720,45 +3242,62 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           textures={textures}
         />
 
-        {/* Progressive Disassembly Hardware Parts */}
-        {partStates.map(({ part, lifecycle }) => (
-          <HybridPartNode
-            key={part.id}
-            part={part}
-            lifecycle={lifecycle}
-            activeStep={activeStep}
-            explosion={explosion}
-            pinNumber={partPinNumbers[part.id]}
-            isSelected={selected?.type === 'part' && selected.id === part.id}
-            xrayMode={xrayMode}
-            showRemovedGhost={showRemovedGhost}
+        {/* Animated Clamshell-Open Bezel View for Upper LCD Step 11 */}
+        {isUpperClamshellStep11 && (
+          <UpperClamshellBezelStep11
+            screws={guide.screws}
+            screwStates={screwStates}
+            screwPinNumbers={screwPinNumbers}
+            partPinNumbers={partPinNumbers}
+            selected={selected}
             showLabels={showLabels}
             reassemblyMode={reassemblyMode}
-            editMode={editMode}
-            locale={locale}
             textures={textures}
-            onSelect={() => onSelect({ type: 'part', id: part.id })}
-            onMove={(pos) => onMovePart(part.id, pos)}
-            controlsRef={controlsRef}
+            onSelect={(sel) => onSelect(sel)}
           />
-        ))}
+        )}
+
+        {/* Progressive Disassembly Hardware Parts */}
+        {!isUpperClamshellStep11 &&
+          partStates.map(({ part, lifecycle }) => (
+            <HybridPartNode
+              key={part.id}
+              part={part}
+              lifecycle={lifecycle}
+              activeStep={activeStep}
+              explosion={explosion}
+              pinNumber={partPinNumbers[part.id]}
+              isSelected={selected?.type === 'part' && selected.id === part.id}
+              xrayMode={xrayMode}
+              showRemovedGhost={showRemovedGhost}
+              showLabels={showLabels}
+              reassemblyMode={reassemblyMode}
+              editMode={editMode}
+              locale={locale}
+              textures={textures}
+              onSelect={() => onSelect({ type: 'part', id: part.id })}
+              onMove={(pos) => onMovePart(part.id, pos)}
+              controlsRef={controlsRef}
+            />
+          ))}
 
         {/* Realistic Metallic JIS #00 Screws */}
-        {screwLifecycleList.map(({ screw, lifecycle }) => (
-          <ScrewNode
-            key={screw.id}
-            screw={screw}
-            screwPin={screwPinNumbers[screw.id]}
-            lifecycle={lifecycle}
-            explosion={explosion}
-            isSelected={selected?.type === 'screw' && selected.id === screw.id}
-            status={screwStates[screw.id] ?? 'installed'}
-            showRemovedGhost={showRemovedGhost}
-            showLabels={showLabels}
-            reassemblyMode={reassemblyMode}
-            onSelect={() => onSelect({ type: 'screw', id: screw.id })}
-          />
-        ))}
+        {!isUpperClamshellStep11 &&
+          screwLifecycleList.map(({ screw, lifecycle }) => (
+            <ScrewNode
+              key={screw.id}
+              screw={screw}
+              screwPin={screwPinNumbers[screw.id]}
+              lifecycle={lifecycle}
+              explosion={explosion}
+              isSelected={selected?.type === 'screw' && selected.id === screw.id}
+              status={screwStates[screw.id] ?? 'installed'}
+              showRemovedGhost={showRemovedGhost}
+              showLabels={showLabels}
+              reassemblyMode={reassemblyMode}
+              onSelect={() => onSelect({ type: 'screw', id: screw.id })}
+            />
+          ))}
 
         {/* Current-step 3D Hotspot Pins */}
         {(guide.hotspots ?? []).map((hs) => (
