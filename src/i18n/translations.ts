@@ -208,7 +208,7 @@ const DE: UiStrings = {
   nextStep: 'Weiter',
   navKeysHint: '← / → Tasten',
   referencePhotoTitle: 'Referenzfoto',
-  referencePhotoCaption: 'Reales Hardware-Foto (iFixit #25071) zum Abgleich',
+  referencePhotoCaption: 'Reales Hardware-Foto (iFixit) zum direkten Abgleich',
   referencePhotoShow: 'Aufklappen',
   referencePhotoHide: 'Einklappen',
   reassemblyVerification: 'Zusammenbau-Prüfpunkte',
@@ -338,7 +338,7 @@ const EN: UiStrings = {
   nextStep: 'Next',
   navKeysHint: '← / → keys',
   referencePhotoTitle: 'Reference Photo',
-  referencePhotoCaption: 'Real hardware photo (iFixit #25071) for cross-checking',
+  referencePhotoCaption: 'Real hardware photo (iFixit) for side-by-side cross-check',
   referencePhotoShow: 'Expand',
   referencePhotoHide: 'Collapse',
   reassemblyVerification: 'Reassembly Verification',
@@ -466,19 +466,19 @@ export function translateLatchSide(latchSide: string | undefined, locale: Locale
 
 /**
  * Returns a localized view of a RepairGuide.
- * For the built-in Old Nintendo 3DS XL (SPR-001) guide, translates all titles, phases,
- * instructions, cautions, tools, parts, screws, and hotspots cleanly when locale === 'de'.
+ * Translates all built-in Old Nintendo 3DS XL (SPR-001) guides seamlessly when locale === 'de'.
  */
 export function localizeGuide(guide: RepairGuide, locale: Locale): RepairGuide {
-  if (locale === 'en' || guide.id !== 'spr001-lower-lcd-replacement') {
-    return guide;
-  }
+  if (locale === 'en') return guide;
   const de = SPR001_DE_TRANSLATION;
+  const guideMeta = de.guides[guide.id];
+  if (!guideMeta) return guide;
+
   return {
     ...guide,
-    title: de.title,
-    summary: de.summary,
-    estimatedTime: de.estimatedTime,
+    title: guideMeta.title,
+    summary: guideMeta.summary,
+    estimatedTime: guideMeta.estimatedTime,
     device: {
       ...guide.device,
       name: de.device.name,
@@ -487,7 +487,9 @@ export function localizeGuide(guide: RepairGuide, locale: Locale): RepairGuide {
       notes: de.device.notes,
     },
     sources: guide.sources.map((src, idx) =>
-      de.sources[idx] ? { ...src, title: de.sources[idx].title, notes: de.sources[idx].notes } : src
+      guideMeta.sources?.[idx]
+        ? { ...src, title: guideMeta.sources[idx].title, notes: guideMeta.sources[idx].notes }
+        : src
     ),
     parts: guide.parts.map((part) => {
       const p = de.parts[part.id];
@@ -529,7 +531,8 @@ export function localizeGuide(guide: RepairGuide, locale: Locale): RepairGuide {
           ...w,
           message: st.warnings[idx] ?? w.message,
         })),
-        sourceRef: step.sourceRef && st.sourceLabel ? { ...step.sourceRef, label: st.sourceLabel } : step.sourceRef,
+        sourceRef:
+          step.sourceRef && st.sourceLabel ? { ...step.sourceRef, label: st.sourceLabel } : step.sourceRef,
       };
     }),
   };

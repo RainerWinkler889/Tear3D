@@ -197,6 +197,75 @@ body,
   gap: 8px;
 }
 
+/* Collapsible Device Folders in Sidebar */
+.device-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.device-folder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.device-folder-header:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.device-folder.has-active .device-folder-header {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.device-folder-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.device-folder-icon {
+  color: var(--accent-cyan);
+  flex-shrink: 0;
+}
+
+.device-folder-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-folder-count {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent-cyan);
+  flex-shrink: 0;
+}
+
+.device-folder-items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+  margin-left: 9px;
+}
+
 .guide-card {
   padding: 10px 11px;
   border-radius: 8px;
@@ -206,6 +275,17 @@ body,
   transition: border-color 140ms ease, background 140ms ease;
 }
 
+.guide-card.compact {
+  padding: 8px 9px;
+}
+
+.guide-card-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .guide-card:hover {
   border-color: var(--border-strong);
   background: var(--bg-hover);
@@ -213,7 +293,33 @@ body,
 
 .guide-card.active {
   border-color: var(--accent-cyan);
-  background: rgba(56, 189, 248, 0.08);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.diff-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+}
+
+.diff-badge.diff-easy {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.diff-badge.diff-moderate {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.diff-badge.diff-hard {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.38);
 }
 
 .guide-card-top {
@@ -247,8 +353,10 @@ body,
 
 .guide-card-meta {
   display: flex;
-  gap: 6px;
-  font-size: 11px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  font-size: 10.5px;
   color: var(--text-muted);
 }
 
@@ -288,14 +396,14 @@ body,
 
 .viewport-hud-top {
   position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
+  top: 10px;
+  left: 10px;
+  right: 10px;
   z-index: 10;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -303,7 +411,7 @@ body,
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
   pointer-events: auto;
 }
@@ -346,9 +454,9 @@ body,
   background: rgba(17, 22, 31, 0.88);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  padding: 5px 10px;
-  font-size: 11.5px;
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
   backdrop-filter: blur(8px);
@@ -411,6 +519,109 @@ body,
 
 .inspect-readout strong {
   color: var(--accent-amber);
+}
+
+/* Compact Non-Overlapping Numbered 3D Anchor Pins + Hover-Expand Tooltip Pills */
+.viewport-pin-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.viewport-pin-badge {
+  width: 21px;
+  height: 21px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 15, 22, 0.92);
+  border: 1.5px solid var(--accent-cyan);
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.viewport-pin-wrap:hover .viewport-pin-badge,
+.viewport-pin-wrap.selected .viewport-pin-badge {
+  transform: scale(1.12);
+  border-color: var(--accent-amber);
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+}
+
+.viewport-pin-badge.screw {
+  width: 19px;
+  height: 19px;
+  font-size: 9.5px;
+  background: rgba(11, 15, 22, 0.92);
+}
+
+.viewport-pin-badge.hotspot {
+  width: 19px;
+  height: 19px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.viewport-pin-tooltip {
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(13, 18, 28, 0.95);
+  color: #f1f5f9;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 30;
+}
+
+.viewport-pin-wrap.selected .viewport-pin-tooltip {
+  border-color: var(--accent-amber);
+  color: #fde68a;
+}
+
+.inspector-pin-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.part-chip.selected,
+.ribbon-row.selected {
+  border-color: var(--accent-amber) !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+}
+
+.part-chip.selected .inspector-pin-num,
+.ribbon-row.selected .inspector-pin-num {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: var(--accent-amber);
+  color: #fef3c7;
 }
 
 .viewport-pill {

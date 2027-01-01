@@ -18,6 +18,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   CustomMeshConfig,
   HotspotPin,
+  PartAnimationConfig,
   RepairGuide,
   RepairPart,
   RepairScrew,
@@ -25,6 +26,7 @@ import {
   ScrewStatus,
   Vec3,
 } from '../types/repair';
+import { SPR001_MB_SCREW_XZ } from '../data/rigs/spr001-rig';
 import { getProceduralTextures, ProceduralTexturePack } from '../utils/proceduralTextures';
 import { Locale, translateLatchSide, UI_STRINGS } from '../i18n/translations';
 
@@ -49,6 +51,8 @@ interface Viewport3DProps {
   screwStates: Record<string, ScrewStatus>;
   selected: SelectedObject | null;
   cameraResetNonce: number;
+  partPinNumbers: Record<string, number>;
+  screwPinNumbers: Record<string, number>;
   onSelect: (sel: SelectedObject | null) => void;
   onMoveHotspot: (hotspotId: string, pos: Vec3) => void;
   onMovePart: (partId: string, pos: Vec3) => void;
@@ -62,7 +66,7 @@ interface Viewport3DProps {
 }
 
 // Default clean 3/4 isometric workbench camera direction
-const DEFAULT_ISO_DIR = new THREE.Vector3(0.42, 0.72, 0.56).normalize();
+const DEFAULT_ISO_DIR = new THREE.Vector3(0.36, 0.76, 0.54).normalize();
 
 function resolvePartLifecycle(
   part: RepairPart,
@@ -79,6 +83,7 @@ function resolvePartLifecycle(
   if (typeof part.removedAtStep === 'number') {
     if (part.removedAtStep < stepNum) return 'removed';
     if (part.removedAtStep === stepNum) return 'active';
+    if (targetSet.has(part.id)) return 'active';
     return 'installed';
   }
   if (removedSet.has(part.id)) return 'removed';
@@ -92,47 +97,114 @@ function resolveScrewLifecycle(
   stepScrewSet: Set<string>
 ): LifecycleState {
   const stepNum = activeStep.index + 1;
-  if (activeStep.isolatedBenchView) return 'removed';
+  if (activeStep.isolatedBenchView) {
+    return stepScrewSet.has(screw.id) ? 'active' : 'removed';
+  }
   if (typeof screw.removedAtStep === 'number') {
     if (screw.removedAtStep < stepNum) return 'removed';
     if (screw.removedAtStep === stepNum) return 'active';
+    if (stepScrewSet.has(screw.id)) return 'active';
     return 'installed';
   }
   if (stepScrewSet.has(screw.id)) return 'active';
   return 'installed';
 }
 
-// Floating minimalist 3D arrow showing lift / unscrew / seat direction
-const LiftArrowCue: React.FC<{
+function resolvePartAnimConfig(part: RepairPart, activeStep: RepairStep): PartAnimationConfig {
+  const stepOverride = activeStep.partAnimations?.[part.id];
+  return {
+    hingePivot: stepOverride?.hingePivot ?? part.hingePivot,
+    hingeAxis: stepOverride?.hingeAxis ?? part.hingeAxis,
+    hingeAngleDeg: stepOverride?.hingeAngleDeg ?? part.hingeAngleDeg,
+    slideVector: stepOverride?.slideVector ?? part.slideVector,
+  };
+}
+
+/**
+ * Computes a clean radial leader-pin offset in part-local space so dense active parts
+ * (e.g. Step 8 right-side ZIF cluster) fan cleanly outward with ZERO overlapping pins.
+ */
+function computeRadialPinOffset(part: RepairPart, pinNum: number): Vec3 {
+  const baseY = part.size[1] * 0.5 + 0.62;
+  // Special tuned offsets for known dense clusters on SPR-001
+  const presets: Record<string, Vec3> = {
+    ribbon_small_tr: [-0.8, 0.95, -0.75],
+    ribbon_wide_tr_white: [-0.25, 1.35, -1.1],
+    ribbon_wide_black_stripe: [1.15, 0.95, -0.95],
+    ribbon_small_br: [1.05, 1.0, -0.35],
+    ribbon_wide_br_white: [-0.85, 0.95, 0.85],
+    ribbon_l_shoulder: [-0.75, 1.05, 0.55],
+    ribbon_r_shoulder: [0.55, 1.05, 0.55],
+    part_lower_shell: [-3.4, 0.45, 1.5],
+    part_ir_board: [0.35, 1.05, -0.85],
+    part_wifi_board: [-0.8, 1.25, -0.65],
+    part_volume_board: [1.15, 0.95, 0.25],
+    ribbon_volume_board: [-0.65, 0.85, 0.85],
+    part_corner_left: [-0.55, 1.25, 0.45],
+    part_corner_right: [0.55, 1.25, 0.45],
+    part_battery: [0.4, 1.15, 0.2],
+    part_sd_card: [-0.3, 1.05, 0.45],
+    part_circle_pad: [0.65, 1.05, 0.45],
+    ribbon_circle_pad: [-0.85, 0.9, -0.5],
+    ribbon_underside_hinge: [0.85, 0.95, -0.55],
+    part_motherboard: [-1.4, 1.1, 0.6],
+    part_lower_lcd: [-2.8, 1.05, -1.65],
+    part_lcd_insulation: [0.15, 1.18, 0.1],
+    part_digitizer: [2.75, 1.05, 1.75],
+    part_upper_cover: [0, 1.05, 1.4],
+    part_upper_lid: [-3.2, 1.05, -1.4],
+    part_upper_lcd: [2.6, 1.15, 0.4],
+    part_speakers_flex: [-2.8, 1.05, 0.4],
+    part_camera_flex: [0.2, 1.1, -0.8],
+  };
+  if (presets[part.id]) return presets[part.id];
+
+  // Fallback radial fan for any other part
+  const angle = ((pinNum - 1) * 1.15) % (Math.PI * 2);
+  return [Math.cos(angle) * 0.45, baseY + ((pinNum - 1) % 3) * 0.22, Math.sin(angle) * 0.45];
+}
+
+// Floating minimalist 3D arrow supporting arbitrary lift, pry, or slide direction vectors
+const DirectionArrowCue: React.FC<{
   position: Vec3;
+  direction?: Vec3;
   color?: string;
   invert?: boolean;
   scale?: number;
-}> = ({ position, color = '#38bdf8', invert = false, scale = 1 }) => {
+}> = ({ position, direction = [0, 1, 0], color = '#38bdf8', invert = false, scale = 1 }) => {
   const ref = useRef<THREE.Group>(null);
+  const { dirVec, quat } = useMemo(() => {
+    const v = new THREE.Vector3(...direction);
+    if (v.lengthSq() < 0.0001) v.set(0, 1, 0);
+    v.normalize();
+    if (invert) v.negate();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+    return { dirVec: v, quat: q };
+  }, [direction, invert]);
+
   useFrame((state) => {
     if (!ref.current) return;
-    const bob = Math.sin(state.clock.elapsedTime * 3.6) * 0.14;
-    ref.current.position.y = position[1] + (invert ? -bob : bob);
+    const bob = Math.sin(state.clock.elapsedTime * 3.6) * 0.16;
+    ref.current.position.set(
+      position[0] + dirVec.x * bob,
+      position[1] + dirVec.y * bob,
+      position[2] + dirVec.z * bob
+    );
   });
+
   return (
-    <group
-      ref={ref}
-      position={position}
-      rotation={[invert ? Math.PI : 0, 0, 0]}
-      scale={[scale, scale, scale]}
-    >
+    <group ref={ref} position={position} quaternion={quat} scale={[scale, scale, scale]}>
       <mesh position={[0, 0.28, 0]}>
-        <coneGeometry args={[0.16, 0.32, 12]} />
+        <coneGeometry args={[0.16, 0.34, 12]} />
         <meshStandardMaterial
           color={color}
           emissive={color}
-          emissiveIntensity={0.45}
+          emissiveIntensity={0.48}
           roughness={0.25}
         />
       </mesh>
       <mesh position={[0, -0.02, 0]}>
-        <cylinderGeometry args={[0.045, 0.045, 0.36, 10]} />
+        <cylinderGeometry args={[0.045, 0.045, 0.38, 10]} />
         <meshStandardMaterial
           color={color}
           emissive={color}
@@ -141,6 +213,281 @@ const LiftArrowCue: React.FC<{
         />
       </mesh>
     </group>
+  );
+};
+
+// Thin 3D leader line from an anchor point [0,0,0] to a fanned pin head [dx, dy, dz]
+const PinLeaderStem: React.FC<{ to: Vec3; color: string }> = ({ to, color }) => {
+  const geom = useMemo(() => {
+    const g = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(to[0], to[1], to[2]),
+    ]);
+    return g;
+  }, [to]);
+  useEffect(() => () => geom.dispose(), [geom]);
+  return (
+    <lineSegments geometry={geom} raycast={() => null}>
+      <lineBasicMaterial color={color} transparent opacity={0.78} />
+    </lineSegments>
+  );
+};
+
+/**
+ * Dynamic curved L & R shoulder flex cables visible on Step 4 while the lower shell is folded open (~108 deg).
+ * Connects the folded shell's shoulder trigger anchors directly into the exact motherboard press-fit sockets!
+ */
+const DynamicShoulderCables: React.FC<{
+  lowerShell: RepairPart | undefined;
+  activeStep: RepairStep;
+  explosion: number;
+  reassemblyMode: boolean;
+  textures: ProceduralTexturePack;
+}> = ({ lowerShell, activeStep, explosion, reassemblyMode, textures }) => {
+  const lMeshRef = useRef<THREE.Mesh>(null);
+  const rMeshRef = useRef<THREE.Mesh>(null);
+
+  const visible = useMemo(() => {
+    if (!lowerShell) return false;
+    const stepNum = activeStep.index + 1;
+    const isShellActive =
+      lowerShell.removedAtStep === stepNum || activeStep.targetIds.includes('part_lower_shell');
+    const hasShoulderTargets =
+      activeStep.targetIds.includes('ribbon_l_shoulder') ||
+      activeStep.targetIds.includes('ribbon_r_shoulder');
+    return isShellActive && hasShoulderTargets;
+  }, [lowerShell, activeStep]);
+
+  const animCfg = useMemo(
+    () => (lowerShell ? resolvePartAnimConfig(lowerShell, activeStep) : {}),
+    [lowerShell, activeStep]
+  );
+
+  // Build flat curved ribbon BufferGeometry along a 3D CatmullRomCurve3
+  const buildRibbonGeometry = (start: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3, width: number) => {
+    const curve = new THREE.CatmullRomCurve3([start, mid, end]);
+    const segs = 22;
+    const pts = curve.getPoints(segs);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const halfW = width * 0.5;
+
+    for (let i = 0; i <= segs; i++) {
+      const p = pts[i];
+      positions.push(p.x - halfW, p.y, p.z);
+      positions.push(p.x + halfW, p.y, p.z);
+      const t = i / segs;
+      uvs.push(0, t, 1, t);
+      if (i < segs) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  useFrame((state) => {
+    if (!visible || !lowerShell) return;
+    const wave = Math.sin(state.clock.elapsedTime * 1.8) * 3.0;
+    const targetDeg = (animCfg.hingeAngleDeg ?? -108) + (reassemblyMode ? 12 - wave : wave);
+    const rad = THREE.MathUtils.degToRad(targetDeg);
+    const pivotLocal = animCfg.hingePivot ?? [0, 0, -4.65];
+
+    const basePos = new THREE.Vector3(
+      lowerShell.position[0] + lowerShell.explodedOffset[0] * explosion,
+      lowerShell.position[1] + lowerShell.explodedOffset[1] * explosion,
+      lowerShell.position[2] + lowerShell.explodedOffset[2] * explosion
+    );
+    const pivotWorld = basePos.clone().add(new THREE.Vector3(...pivotLocal));
+
+    // Transform a shell-local point through the shell's hinge rotation
+    const shellPointWorld = (localPt: [number, number, number]) => {
+      const rel = new THREE.Vector3(
+        localPt[0] - pivotLocal[0],
+        localPt[1] - pivotLocal[1],
+        localPt[2] - pivotLocal[2]
+      );
+      rel.applyAxisAngle(new THREE.Vector3(1, 0, 0), rad);
+      return pivotWorld.clone().add(rel);
+    };
+
+    // Left shoulder ribbon: from folded shell top-left bumper -> motherboard [-6.15, 0.56, -3.35]
+    if (lMeshRef.current) {
+      const startL = shellPointWorld([-6.15, -0.15, -4.1]);
+      const endL = new THREE.Vector3(-6.15, 0.56 + 1.45 * explosion * 0.4, -3.35);
+      const midL = startL.clone().lerp(endL, 0.5);
+      midL.y += 0.55;
+      midL.z -= 0.35;
+      lMeshRef.current.geometry.dispose();
+      lMeshRef.current.geometry = buildRibbonGeometry(startL, midL, endL, 0.44);
+    }
+
+    // Right shoulder ribbon: from folded shell top-right inner trigger mount -> motherboard [+3.35, 0.56, -2.55]
+    if (rMeshRef.current) {
+      const startR = shellPointWorld([4.55, -0.15, -4.05]);
+      const endR = new THREE.Vector3(3.35, 0.56 + 1.45 * explosion * 0.4, -2.55);
+      const midR = startR.clone().lerp(endR, 0.5);
+      midR.y += 0.65;
+      midR.z -= 0.35;
+      rMeshRef.current.geometry.dispose();
+      rMeshRef.current.geometry = buildRibbonGeometry(startR, midR, endR, 0.42);
+    }
+  });
+
+  if (!visible) return null;
+
+  return (
+    <group>
+      <mesh ref={lMeshRef} castShadow>
+        <bufferGeometry />
+        <meshStandardMaterial
+          map={textures.kaptonDiffuse}
+          color="#e59320"
+          metalness={0.32}
+          roughness={0.28}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      <mesh ref={rMeshRef} castShadow>
+        <bufferGeometry />
+        <meshStandardMaterial
+          map={textures.kaptonDiffuse}
+          color="#e59320"
+          metalness={0.32}
+          roughness={0.28}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+    </group>
+  );
+};
+
+/**
+ * Dynamic Green Micro-Coax Antenna Wire tethering the Wi-Fi module to the top-left motherboard edge,
+ * visibly flexing as the Wi-Fi card pops & pivots off its socket on Step 6!
+ */
+const DynamicWifiCoaxWire: React.FC<{
+  wifiPart: RepairPart | undefined;
+  activeStep: RepairStep;
+  explosion: number;
+}> = ({ wifiPart, activeStep, explosion }) => {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const stepNum = activeStep.index + 1;
+  const isVisible = Boolean(
+    wifiPart &&
+      !activeStep.isolatedBenchView &&
+      (typeof wifiPart.removedAtStep !== 'number' || wifiPart.removedAtStep >= stepNum)
+  );
+  const isActive = Boolean(
+    wifiPart &&
+      (wifiPart.removedAtStep === stepNum || activeStep.targetIds.includes('part_wifi_board'))
+  );
+
+  useFrame((state) => {
+    if (!meshRef.current || !wifiPart || !isVisible) return;
+    const base = new THREE.Vector3(
+      wifiPart.position[0] + wifiPart.explodedOffset[0] * explosion,
+      wifiPart.position[1] + wifiPart.explodedOffset[1] * explosion,
+      wifiPart.position[2] + wifiPart.explodedOffset[2] * explosion
+    );
+    const wave = isActive ? 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 2.2) : 0;
+    const liftY = isActive ? 0.72 + wave * 0.25 : 0.08;
+    const tiltZ = isActive ? -0.95 - wave * 0.2 : 0;
+
+    const pStart = new THREE.Vector3(base.x - 0.85, base.y + liftY, base.z - 0.55 + tiltZ);
+    const pMid = new THREE.Vector3(base.x - 1.35, base.y + liftY * 0.65 + 0.22, -3.1);
+    const pEnd = new THREE.Vector3(-4.1, 0.45 + 1.45 * explosion, -3.55);
+
+    const curve = new THREE.CatmullRomCurve3([pStart, pMid, pEnd]);
+    meshRef.current.geometry.dispose();
+    meshRef.current.geometry = new THREE.TubeGeometry(curve, 18, 0.042, 8, false);
+  });
+
+  if (!isVisible) return null;
+  return (
+    <mesh ref={meshRef}>
+      <bufferGeometry />
+      <meshStandardMaterial color="#16a34a" roughness={0.48} metalness={0.08} />
+    </mesh>
+  );
+};
+
+/**
+ * Dynamic Underside Hinge Ribbon visible on Step 10 when the motherboard is flipped upward (~52 deg),
+ * visually linking the upper-right underside ZIF socket to the top-right hinge barrel.
+ */
+const DynamicUndersideHingeRibbon: React.FC<{
+  mbPart: RepairPart | undefined;
+  activeStep: RepairStep;
+  explosion: number;
+  textures: ProceduralTexturePack;
+}> = ({ mbPart, activeStep, explosion, textures }) => {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const visible = Boolean(
+    mbPart &&
+      activeStep.targetIds.includes('ribbon_underside_hinge') &&
+      activeStep.targetIds.includes('part_motherboard')
+  );
+
+  useFrame((state) => {
+    if (!visible || !mbPart || !meshRef.current) return;
+    const wave = Math.sin(state.clock.elapsedTime * 1.9) * 3.0;
+    const rad = THREE.MathUtils.degToRad(-52 + wave);
+    const pivot = new THREE.Vector3(0, 0.32 + 1.45 * explosion, -3.75);
+    const relSocket = new THREE.Vector3(5.25, -0.14, -2.55 + 3.75);
+    relSocket.applyAxisAngle(new THREE.Vector3(1, 0, 0), rad);
+    const pBoard = pivot.clone().add(relSocket);
+    const pHinge = new THREE.Vector3(5.55, -0.45, -4.15);
+    const pMid = pBoard.clone().lerp(pHinge, 0.5);
+    pMid.z -= 0.35;
+    pMid.y += 0.2;
+
+    const curve = new THREE.CatmullRomCurve3([pHinge, pMid, pBoard]);
+    const segs = 16;
+    const pts = curve.getPoints(segs);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const hw = 0.58;
+    for (let i = 0; i <= segs; i++) {
+      const p = pts[i];
+      positions.push(p.x - hw, p.y, p.z, p.x + hw, p.y, p.z);
+      uvs.push(0, i / segs, 1, i / segs);
+      if (i < segs) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    meshRef.current.geometry.dispose();
+    meshRef.current.geometry = geo;
+  });
+
+  if (!visible) return null;
+  return (
+    <mesh ref={meshRef}>
+      <bufferGeometry />
+      <meshStandardMaterial
+        map={textures.kaptonDiffuse}
+        color="#e59320"
+        metalness={0.34}
+        roughness={0.28}
+        side={THREE.DoubleSide}
+      />
+    </mesh>
   );
 };
 
@@ -212,7 +559,7 @@ const CameraRig: React.FC<{
         py,
         p.position[2] + p.explodedOffset[2] * explosion
       );
-      half.set(p.size[0] * 0.5, p.size[1] * 0.5 + 0.5, p.size[2] * 0.5);
+      half.set(p.size[0] * 0.5, p.size[1] * 0.5 + 0.6, p.size[2] * 0.5);
       targetBox.expandByPoint(tmp.clone().add(half));
       targetBox.expandByPoint(tmp.clone().sub(half));
     }
@@ -239,22 +586,21 @@ const CameraRig: React.FC<{
       targetCenter.copy(deviceSphere.center);
     }
 
-    // Blend focus toward active step while preserving full console spatial context
-    const focusCenter = deviceSphere.center.clone().lerp(targetCenter, activeStep.isolatedBenchView ? 0.5 : 0.28);
+    const focusCenter = deviceSphere.center
+      .clone()
+      .lerp(targetCenter, activeStep.isolatedBenchView ? 0.5 : 0.25);
 
-    // Ensure device/sub-assembly occupies ~55-65% of viewport height (never millimeter-close!)
     const persp = camera as THREE.PerspectiveCamera;
     const vFov = THREE.MathUtils.degToRad(persp.fov || 36);
     const aspect = Math.max(0.6, size.width / Math.max(1, size.height));
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
 
-    const frameRadius = Math.max(deviceSphere.radius * 0.86, targetRadius * 1.35, 5.4);
-    const distV = frameRadius / (Math.tan(vFov / 2) * 0.6);
-    const distH = frameRadius / (Math.tan(hFov / 2) * 0.72);
-    const safeMinDist = Math.max(7.8, Math.min(11.5, deviceSphere.radius * 0.96));
-    const dist = Math.max(distV, distH, safeMinDist * 1.55);
+    const frameRadius = Math.max(deviceSphere.radius * 1.04, targetRadius * 1.28, 6.2);
+    const distV = frameRadius / (Math.tan(vFov / 2) * 0.56);
+    const distH = (deviceSphere.radius * 1.08) / (Math.tan(hFov / 2) * 0.78);
+    const safeMinDist = Math.max(7.2, Math.min(11.5, deviceSphere.radius * 0.92));
+    const dist = Math.max(distV, distH, safeMinDist * 1.6);
 
-    // Direction vector: default clean 3/4 isometric, subtly steered by step cameraPose hint
     const dir = DEFAULT_ISO_DIR.clone();
     if (activeStep.cameraPose) {
       const hintDir = new THREE.Vector3(...activeStep.cameraPose.position).sub(
@@ -262,15 +608,14 @@ const CameraRig: React.FC<{
       );
       if (hintDir.lengthSq() > 0.1) {
         hintDir.normalize();
-        // Keep ergonomic elevated workbench angle so we never dive flat into a slab
-        hintDir.y = Math.max(0.56, Math.min(0.86, hintDir.y));
+        hintDir.y = Math.max(0.54, Math.min(0.88, hintDir.y));
         hintDir.normalize();
-        dir.lerp(hintDir, 0.55).normalize();
+        dir.lerp(hintDir, 0.58).normalize();
       }
     }
 
     const pos = focusCenter.clone().addScaledVector(dir, dist);
-    const defaultResetPos = deviceSphere.center.clone().addScaledVector(DEFAULT_ISO_DIR, dist * 1.03);
+    const defaultResetPos = deviceSphere.center.clone().addScaledVector(DEFAULT_ISO_DIR, dist * 1.04);
 
     return { pos, focusCenter, defaultResetPos, deviceCenter: deviceSphere.center.clone(), safeMinDist };
   }, [visibleParts, activeParts, activeScrews, activeStep, explosion, camera, size.width, size.height]);
@@ -330,7 +675,6 @@ const CameraRig: React.FC<{
     }
   });
 
-  // Immediately cancel camera lerp whenever user drags, pans, or scrolls manually
   useEffect(() => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
@@ -344,7 +688,7 @@ const CameraRig: React.FC<{
   return null;
 };
 
-// Loads Sculta .glb mesh with authentic PBR materials + crisp edge outline (NEVER solid orange wash!)
+// Loads Sculta .glb mesh with authentic PBR materials + crisp edge outline
 const SchematicGlbMesh: React.FC<{
   url: string;
   partId: string;
@@ -397,7 +741,6 @@ const SchematicGlbMesh: React.FC<{
 
   useEffect(() => {
     if (!sceneObj) return;
-    // Remove previous outline line segments
     for (const ln of edgeLinesRef.current) {
       ln.parent?.remove(ln);
       ln.geometry.dispose();
@@ -416,12 +759,18 @@ const SchematicGlbMesh: React.FC<{
           color: new THREE.Color(color),
           metalness: isGhost ? 0.05 : metalness,
           roughness: isGhost ? 0.85 : roughness,
-          roughnessMap: isShell && !isGhost ? textures.shellRoughness : isPcb && !isGhost ? textures.pcbRoughness : null,
-          bumpMap: isShell && !isGhost
-            ? textures.shellBump
-            : isLcd && !isGhost
-              ? textures.metalBrushedBump
-              : null,
+          roughnessMap:
+            isShell && !isGhost
+              ? textures.shellRoughness
+              : isPcb && !isGhost
+                ? textures.pcbRoughness
+                : null,
+          bumpMap:
+            isShell && !isGhost
+              ? textures.shellBump
+              : isLcd && !isGhost
+                ? textures.metalBrushedBump
+                : null,
           bumpScale: isShell ? 0.00025 : isLcd ? 0.00018 : 0,
           transparent: isGhost || opacity < 0.99,
           opacity: isGhost ? 0.06 : opacity,
@@ -433,7 +782,6 @@ const SchematicGlbMesh: React.FC<{
         mesh.castShadow = !isGhost && opacity > 0.5;
         mesh.receiveShadow = !isGhost && opacity > 0.5;
 
-        // Crisp hardware edge highlight when active, hovered, or selected (never floods whole mesh orange)
         if (outlineColor && !isGhost && opacity > 0.3) {
           const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 26);
           const edgesMat = new THREE.LineBasicMaterial({
@@ -464,24 +812,24 @@ const PartHardwareDetails: React.FC<{
 }> = ({ part, textures, isGhost, opacity, isolatedBenchView }) => {
   if (isGhost || opacity < 0.25) return null;
 
-  // SPR-003 Battery printed label + 3 gold contact pads
+  // SPR-003 Battery printed label + 3 gold contact pads on the LEFT edge (-X) matching real SPR-001
   if (part.id === 'part_battery') {
     return (
       <group>
-        <mesh position={[0, 0.268, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[3.9, 2.9]} />
+        <mesh position={[0, 0.275, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[6.05, 3.55]} />
           <meshStandardMaterial
             map={textures.batteryLabel}
-            roughness={0.42}
+            roughness={0.4}
             metalness={0.12}
             transparent={opacity < 1}
             opacity={opacity}
           />
         </mesh>
-        {/* Gold battery terminal contact pads */}
-        {[-1.3, -1.0, -0.7].map((x, i) => (
-          <mesh key={i} position={[x, -0.05, -1.56]}>
-            <boxGeometry args={[0.2, 0.24, 0.08]} />
+        {/* 3 Gold battery terminal contact pads along the left (-X) side */}
+        {[-0.36, 0, 0.36].map((z, i) => (
+          <mesh key={i} position={[-3.14, -0.04, z - 0.15]}>
+            <boxGeometry args={[0.1, 0.26, 0.2]} />
             <meshStandardMaterial color="#e5b94c" metalness={0.92} roughness={0.18} />
           </mesh>
         ))}
@@ -489,7 +837,7 @@ const PartHardwareDetails: React.FC<{
     );
   }
 
-  // Lower Rear Shell hardware accents: L/R shoulder buttons, cart trim, stylus tip, SD slot door
+  // Lower Rear Shell hardware accents: L/R shoulder triggers, game card slot recess, left-edge stylus & SD flap
   if (part.id === 'part_lower_shell') {
     return (
       <group>
@@ -502,124 +850,285 @@ const PartHardwareDetails: React.FC<{
           <boxGeometry args={[2.3, 0.42, 0.56]} />
           <meshStandardMaterial color="#2f3747" metalness={0.22} roughness={0.42} />
         </mesh>
-        {/* Game Card Slot inner dark recess trim */}
-        <mesh position={[0.4, 0.02, -4.32]}>
-          <boxGeometry args={[3.35, 0.32, 0.45]} />
+        {/* Game Card Slot inner dark recess trim (top-center x = -0.2) */}
+        <mesh position={[-0.2, 0.02, -4.32]}>
+          <boxGeometry args={[3.55, 0.32, 0.45]} />
           <meshStandardMaterial color="#0c0f15" roughness={0.85} />
         </mesh>
-        {/* Stylus head peeking in stylus silo on right edge */}
-        <mesh position={[7.45, 0.02, 2.2]}>
-          <boxGeometry args={[0.48, 0.34, 0.72]} />
-          <meshStandardMaterial color="#3c4658" metalness={0.25} roughness={0.38} />
+        {/* Stylus head peeking on rear-left edge above SD slot */}
+        <mesh position={[-7.42, 0.02, -0.5]}>
+          <boxGeometry args={[0.52, 0.32, 0.65]} />
+          <meshStandardMaterial color="#4b5568" metalness={0.25} roughness={0.38} />
         </mesh>
-        {/* SD Card Slot hinged flap on left edge */}
-        <mesh position={[-7.68, 0.02, 1.6]}>
-          <boxGeometry args={[0.2, 0.34, 1.85]} />
-          <meshStandardMaterial color="#2e3646" metalness={0.18} roughness={0.5} />
+        {/* White serial barcode sticker on rear-right (authentic visual cue from step_05.jpg!) */}
+        <mesh position={[6.25, 0.32, 0.1]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[0.68, 2.85]} />
+          <meshStandardMaterial color="#e5eaf0" roughness={0.7} />
+        </mesh>
+        {/* Inner molded plastic ribs visible when folded open on Step 4 */}
+        <mesh position={[-3.2, -0.26, -1.8]}>
+          <boxGeometry args={[5.5, 0.12, 0.25]} />
+          <meshStandardMaterial color="#181d27" roughness={0.72} />
+        </mesh>
+        <mesh position={[2.8, -0.26, -1.8]}>
+          <boxGeometry args={[4.5, 0.12, 0.25]} />
+          <meshStandardMaterial color="#181d27" roughness={0.72} />
         </mesh>
       </group>
     );
   }
 
-  // Authentic Nintendo SPR-CPU-01 Motherboard: procedural PCB silkscreen/traces + metallic shields + SoC + gold contacts
+  // Front Lower Chassis internal rubber button pads visible on Step 11 when motherboard is removed!
+  if (part.id === 'part_front_frame') {
+    return (
+      <group>
+        {/* Left-side ABXY rubber contact pad (rear-left = x=-5.4) */}
+        <group position={[-5.45, 0.35, 0.15]}>
+          {[
+            [0, -0.68],
+            [0, 0.68],
+            [-0.68, 0],
+            [0.68, 0],
+          ].map(([bx, bz], i) => (
+            <mesh key={i} position={[bx, 0.04, bz]}>
+              <cylinderGeometry args={[0.34, 0.38, 0.14, 16]} />
+              <meshStandardMaterial color="#94a3b8" roughness={0.78} />
+            </mesh>
+          ))}
+        </group>
+        {/* Right-side D-Pad rubber membrane (rear-right = x=+5.45, below Circle Pad) */}
+        <group position={[5.45, 0.35, 1.35]}>
+          <mesh position={[0, 0.04, 0]}>
+            <boxGeometry args={[1.55, 0.12, 0.52]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.78} />
+          </mesh>
+          <mesh position={[0, 0.04, 0]}>
+            <boxGeometry args={[0.52, 0.12, 1.55]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.78} />
+          </mesh>
+        </group>
+        {/* Bottom-center Select/Home/Start silver-grey rubber bar (just like step_23.jpg!) */}
+        <mesh position={[0, 0.35, 3.85]}>
+          <boxGeometry args={[7.4, 0.12, 0.52]} />
+          <meshStandardMaterial color="#9ca3af" roughness={0.74} />
+        </mesh>
+      </group>
+    );
+  }
+
+  // Next-Level SPR-CPU-01 Motherboard: high-res silkscreen, stamped Molex/C291 shields, beveled ICs w/ pins,
+  // 10 brass annular screw rings, charging port, headphone jack, battery header, and routed green coax!
   if (part.id === 'part_motherboard') {
     return (
       <group>
-        {/* Top high-res Nintendo deep teal-green PCB trace & silkscreen face */}
+        {/* Top high-res Nintendo emerald PCB trace & silkscreen face */}
         <mesh position={[0, 0.095, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[13.8, 7.45]} />
           <meshStandardMaterial
             map={textures.pcbDiffuse}
             bumpMap={textures.pcbBump}
-            bumpScale={0.015}
+            bumpScale={0.016}
             roughnessMap={textures.pcbRoughness}
-            roughness={0.42}
+            roughness={0.4}
             metalness={0.16}
             transparent={opacity < 1}
             opacity={opacity}
           />
         </mesh>
 
-        {/* Brushed silver metallic Game Card Shield Cage */}
-        <group position={[0.45, 0.24, -2.05]}>
+        {/* Stamped Brushed-Metal Molex Game Card Shield Cage (top-center x = -0.2, z = -1.65) */}
+        <group position={[-0.2, 0.25, -1.65]}>
+          {/* Outer stamped brushed steel shroud */}
           <mesh castShadow receiveShadow>
-            <boxGeometry args={[3.25, 0.3, 3.05]} />
+            <boxGeometry args={[3.55, 0.32, 3.15]} />
             <meshStandardMaterial
-              color="#c8d2dc"
+              color="#c6d0db"
               metalness={0.86}
-              roughness={0.24}
+              roughness={0.25}
               bumpMap={textures.metalBrushedBump}
               bumpScale={0.008}
             />
           </mesh>
-          {/* Stamped ventilation window slots on shield */}
-          {[-0.85, 0, 0.85].map((x, i) => (
-            <mesh key={i} position={[x, 0.155, 0.1]}>
-              <boxGeometry args={[0.45, 0.02, 1.4]} />
-              <meshStandardMaterial color="#485364" metalness={0.5} roughness={0.5} />
+          {/* Inner recessed dark charcoal cartridge tongue & retention bridge */}
+          <mesh position={[0, 0.145, -0.35]}>
+            <boxGeometry args={[2.15, 0.05, 1.55]} />
+            <meshStandardMaterial color="#1f2530" metalness={0.18} roughness={0.55} />
+          </mesh>
+          {/* Stamped side retention tabs */}
+          {[-1.82, 1.82].map((tx, i) => (
+            <mesh key={i} position={[tx, -0.08, 0.35]}>
+              <boxGeometry args={[0.14, 0.14, 0.72]} />
+              <meshStandardMaterial color="#d4dce6" metalness={0.88} roughness={0.22} />
+            </mesh>
+          ))}
+          {/* 17 Individual silver solder pins along the front (bottom) edge of the game card reader */}
+          {Array.from({ length: 17 }).map((_, i) => (
+            <mesh key={i} position={[-1.36 + i * 0.17, -0.1, 1.68]}>
+              <boxGeometry args={[0.075, 0.06, 0.26]} />
+              <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.18} />
             </mesh>
           ))}
         </group>
 
-        {/* Primary Nintendo SoC / CPU Package */}
-        <mesh position={[-2.25, 0.18, 0.45]} castShadow>
-          <boxGeometry args={[1.85, 0.16, 1.85]} />
-          <meshStandardMaterial color="#161a22" metalness={0.18} roughness={0.44} />
-        </mesh>
-        {/* Secondary RAM / NAND IC Packages */}
-        <mesh position={[-0.25, 0.16, 1.65]} castShadow>
-          <boxGeometry args={[1.3, 0.13, 0.95]} />
-          <meshStandardMaterial color="#181c24" metalness={0.15} roughness={0.48} />
-        </mesh>
-        <mesh position={[1.45, 0.16, 0.55]} castShadow>
-          <boxGeometry args={[0.95, 0.13, 0.95]} />
-          <meshStandardMaterial color="#181c24" metalness={0.15} roughness={0.48} />
-        </mesh>
-
-        {/* Metallic SD Card Reader Shield Cage */}
-        <mesh position={[-5.35, 0.21, 1.55]} castShadow receiveShadow>
-          <boxGeometry args={[2.15, 0.24, 2.0]} />
-          <meshStandardMaterial
-            color="#bfc9d4"
-            metalness={0.84}
-            roughness={0.28}
-            bumpMap={textures.metalBrushedBump}
-            bumpScale={0.008}
-          />
-        </mesh>
-
-        {/* Gold Battery Spring Contact Header */}
-        <group position={[-3.25, 0.18, -0.78]}>
-          <mesh>
-            <boxGeometry args={[1.15, 0.18, 0.36]} />
-            <meshStandardMaterial color="#1a1f28" roughness={0.55} />
+        {/* Stamped Brushed-Metal C291 SD Card Reader Shield Cage (lower-left x = -5.1, z = +1.55) */}
+        <group position={[-5.1, 0.23, 1.55]}>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={[2.35, 0.28, 2.25]} />
+            <meshStandardMaterial
+              color="#aeb9c6"
+              metalness={0.84}
+              roughness={0.28}
+              bumpMap={textures.metalBrushedBump}
+              bumpScale={0.008}
+            />
           </mesh>
-          {[-0.32, 0, 0.32].map((x, i) => (
-            <mesh key={i} position={[x, 0.08, 0.12]}>
+          {/* Stamped top contact spring cutout slots */}
+          {[-0.65, -0.1, 0.45].map((sx, i) => (
+            <mesh key={i} position={[sx, 0.145, 0.1]}>
+              <boxGeometry args={[0.24, 0.02, 1.15]} />
+              <meshStandardMaterial color="#2b3340" roughness={0.7} />
+            </mesh>
+          ))}
+          {/* Left-edge open dark SD slot bezel */}
+          <mesh position={[-1.18, 0, 0]}>
+            <boxGeometry args={[0.06, 0.18, 1.9]} />
+            <meshStandardMaterial color="#10141c" roughness={0.85} />
+          </mesh>
+        </group>
+
+        {/* Beveled Dark-Epoxy Toshiba NAND IC Package with gold perimeter pad & silver pin rows (x = +2.9, z = -0.45) */}
+        <group position={[2.9, 0.18, -0.45]}>
+          {/* Gold pad border */}
+          <mesh position={[0, -0.07, 0]}>
+            <boxGeometry args={[1.48, 0.02, 1.48]} />
+            <meshStandardMaterial color="#e5bd4b" metalness={0.9} roughness={0.22} />
+          </mesh>
+          {/* Dark epoxy body */}
+          <mesh castShadow>
+            <boxGeometry args={[1.28, 0.14, 1.28]} />
+            <meshStandardMaterial color="#171b24" metalness={0.14} roughness={0.44} />
+          </mesh>
+          {/* Beveled top chamfer cap */}
+          <mesh position={[0, 0.078, 0]}>
+            <boxGeometry args={[1.18, 0.02, 1.18]} />
+            <meshStandardMaterial color="#1f2430" metalness={0.18} roughness={0.38} />
+          </mesh>
+        </group>
+
+        {/* Secondary QFP Audio/PMIC IC with visible silver pin rows along all 4 sides (x = +3.55, z = +0.98) */}
+        <group position={[3.55, 0.16, 0.98]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.88, 0.12, 0.88]} />
+            <meshStandardMaterial color="#141820" metalness={0.16} roughness={0.46} />
+          </mesh>
+          {Array.from({ length: 6 }).map((_, i) => {
+            const p = -0.3 + i * 0.12;
+            return (
+              <React.Fragment key={i}>
+                <mesh position={[p, -0.03, 0.48]}>
+                  <boxGeometry args={[0.045, 0.03, 0.1]} />
+                  <meshStandardMaterial color="#dce4ee" metalness={0.92} roughness={0.2} />
+                </mesh>
+                <mesh position={[p, -0.03, -0.48]}>
+                  <boxGeometry args={[0.045, 0.03, 0.1]} />
+                  <meshStandardMaterial color="#dce4ee" metalness={0.92} roughness={0.2} />
+                </mesh>
+                <mesh position={[0.48, -0.03, p]}>
+                  <boxGeometry args={[0.1, 0.03, 0.045]} />
+                  <meshStandardMaterial color="#dce4ee" metalness={0.92} roughness={0.2} />
+                </mesh>
+                <mesh position={[-0.48, -0.03, p]}>
+                  <boxGeometry args={[0.1, 0.03, 0.045]} />
+                  <meshStandardMaterial color="#dce4ee" metalness={0.92} roughness={0.2} />
+                </mesh>
+              </React.Fragment>
+            );
+          })}
+        </group>
+
+        {/* Small Shield Can beside Wi-Fi socket (visible in step_14.jpg at x = -3.7, z = -1.3) */}
+        <mesh position={[-3.75, 0.16, -1.3]} castShadow>
+          <boxGeometry args={[1.3, 0.12, 1.1]} />
+          <meshStandardMaterial color="#9aa6b5" metalness={0.85} roughness={0.28} />
+        </mesh>
+
+        {/* Gold Battery 3-Pin Spring Contact Header (right of SD cage at x = -3.45, z = +1.45) */}
+        <group position={[-3.45, 0.18, 1.45]}>
+          <mesh>
+            <boxGeometry args={[0.42, 0.2, 1.15]} />
+            <meshStandardMaterial color="#181c24" roughness={0.55} />
+          </mesh>
+          {[-0.32, 0, 0.32].map((z, i) => (
+            <mesh key={i} position={[0.18, 0.04, z]}>
               <boxGeometry args={[0.14, 0.12, 0.14]} />
               <meshStandardMaterial color="#eab308" metalness={0.92} roughness={0.18} />
             </mesh>
           ))}
         </group>
 
-        {/* Silver Audio Jack + Charging Port at top/bottom edge */}
-        <mesh position={[0.0, 0.22, 3.48]}>
-          <boxGeometry args={[0.85, 0.28, 0.65]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.26} />
+        {/* 2-Pin Charging Port Connector at top-left edge (x = -3.35, z = -3.55) */}
+        <group position={[-3.35, 0.22, -3.55]}>
+          <mesh castShadow>
+            <boxGeometry args={[1.15, 0.3, 0.78]} />
+            <meshStandardMaterial color="#1b202b" roughness={0.48} metalness={0.2} />
+          </mesh>
+          <mesh position={[-0.22, 0.02, -0.34]}>
+            <boxGeometry args={[0.14, 0.12, 0.14]} />
+            <meshStandardMaterial color="#e5b84c" metalness={0.92} roughness={0.2} />
+          </mesh>
+          <mesh position={[0.22, 0.02, -0.34]}>
+            <boxGeometry args={[0.14, 0.12, 0.14]} />
+            <meshStandardMaterial color="#e5b84c" metalness={0.92} roughness={0.2} />
+          </mesh>
+        </group>
+
+        {/* 3.5mm Headphone Audio Jack at bottom-right edge (x = +5.05, z = +3.25) */}
+        <group position={[5.05, 0.24, 3.25]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.78, 0.32, 1.05]} />
+            <meshStandardMaterial color="#181c24" roughness={0.5} />
+          </mesh>
+          <mesh position={[0, 0, 0.56]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.22, 0.22, 0.16, 16]} />
+            <meshStandardMaterial color="#272f3d" metalness={0.35} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, 0, 0.65]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.13, 0.13, 0.04, 14]} />
+            <meshStandardMaterial color="#05070a" roughness={0.9} />
+          </mesh>
+        </group>
+
+        {/* Physical 3D Brass/Gold Annular Rings at all 10 motherboard screw holes */}
+        {SPR001_MB_SCREW_XZ.map(([bx, bz], i) => (
+          <group key={i} position={[bx, 0.105, bz]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.11, 0.22, 18]} />
+              <meshStandardMaterial color="#e6c052" metalness={0.9} roughness={0.22} side={THREE.DoubleSide} />
+            </mesh>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.002, 0]}>
+              <circleGeometry args={[0.11, 14]} />
+              <meshStandardMaterial color="#08160e" roughness={0.9} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Routed Green Micro-Coax Antenna Lead along top edge (-Z) toward right hinge */}
+        <mesh position={[0.9, 0.14, -3.66]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.036, 0.036, 9.6, 8]} />
+          <meshStandardMaterial color="#16a34a" roughness={0.46} />
         </mesh>
       </group>
     );
   }
 
-  // Lower LCD Module: brushed silver bezel + dark glossy black glass LCD panel + amber flex ribbon
+  // Lower LCD Module: realistic brushed-steel back frame + golden-amber Kapton serial backplate +
+  // black foam gasket rim + rear Kapton backlight ribbon (Step 11) OR glossy obsidian front glass (Step 12)
   if (part.id === 'part_lower_lcd') {
-    // On Step 12 (isolatedBenchView), display glass faces UP (+Y) toward user!
-    // On Steps 1-11 (face-down console), display glass faces DOWN (-Y) and metal backplate faces UP (+Y).
     const glassY = isolatedBenchView ? 0.156 : -0.156;
     const glassRotX = isolatedBenchView ? -Math.PI / 2 : Math.PI / 2;
     return (
       <group>
-        {/* Dark glossy obsidian black LCD glass screen */}
+        {/* Front glossy obsidian LCD display glass */}
         <mesh position={[0, glassY, 0]} rotation={[glassRotX, 0, 0]}>
           <planeGeometry args={[8.45, 6.25]} />
           <meshStandardMaterial
@@ -631,6 +1140,42 @@ const PartHardwareDetails: React.FC<{
             opacity={opacity}
           />
         </mesh>
+
+        {/* Realistic Rear Brushed-Steel + Golden Insulation Backplate (visible on Step 11!) */}
+        {!isolatedBenchView && (
+          <group position={[0, 0.156, 0]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+              <planeGeometry args={[8.95, 6.75]} />
+              <meshStandardMaterial
+                map={textures.lcdBackplateDiffuse}
+                bumpMap={textures.lcdBackplateBump}
+                bumpScale={0.012}
+                metalness={0.42}
+                roughness={0.34}
+                transparent={opacity < 1}
+                opacity={opacity}
+              />
+            </mesh>
+            {/* Raised black closed-cell foam gasket perimeter rim */}
+            <mesh position={[0, 0.025, -3.38]}>
+              <boxGeometry args={[9.05, 0.05, 0.18]} />
+              <meshStandardMaterial color="#141820" roughness={0.92} />
+            </mesh>
+            <mesh position={[0, 0.025, 3.38]}>
+              <boxGeometry args={[9.05, 0.05, 0.18]} />
+              <meshStandardMaterial color="#141820" roughness={0.92} />
+            </mesh>
+            <mesh position={[-4.46, 0.025, 0]}>
+              <boxGeometry args={[0.18, 0.05, 6.65]} />
+              <meshStandardMaterial color="#141820" roughness={0.92} />
+            </mesh>
+            <mesh position={[4.46, 0.025, 0]}>
+              <boxGeometry args={[0.18, 0.05, 6.65]} />
+              <meshStandardMaterial color="#141820" roughness={0.92} />
+            </mesh>
+          </group>
+        )}
+
         {/* Brushed silver perimeter trim bezel border (extra crisp on Step 12) */}
         {isolatedBenchView && (
           <group position={[0, 0.152, 0]}>
@@ -652,9 +1197,10 @@ const PartHardwareDetails: React.FC<{
             </mesh>
           </group>
         )}
-        {/* LCD main amber flex cable tail emerging from edge */}
-        <mesh position={[-2.4, isolatedBenchView ? -0.1 : 0.1, -3.95]} rotation={[0.15, 0, 0]}>
-          <boxGeometry args={[1.9, 0.035, 1.1]} />
+
+        {/* Rear LCD main + backlight Kapton flex ribbon curling out from bottom-right (+X, +Z) */}
+        <mesh position={[3.55, isolatedBenchView ? -0.1 : 0.14, 3.55]} rotation={[-0.22, 0, 0]}>
+          <boxGeometry args={[1.65, 0.035, 1.05]} />
           <meshStandardMaterial
             map={textures.kaptonDiffuse}
             bumpMap={textures.kaptonBump}
@@ -670,12 +1216,13 @@ const PartHardwareDetails: React.FC<{
   return null;
 };
 
-// Renders a single hybrid repair part with progressive disassembly, smooth lift animations, crisp edge highlights
+// Renders a single hybrid repair part with pivot-based hinge/slide animations, crisp edges & numbered anchor pin
 const HybridPartNode: React.FC<{
   part: RepairPart;
   lifecycle: LifecycleState;
   activeStep: RepairStep;
   explosion: number;
+  pinNumber?: number;
   isSelected: boolean;
   xrayMode: boolean;
   showRemovedGhost: boolean;
@@ -692,6 +1239,7 @@ const HybridPartNode: React.FC<{
   lifecycle,
   activeStep,
   explosion,
+  pinNumber,
   isSelected,
   xrayMode,
   showRemovedGhost,
@@ -704,10 +1252,12 @@ const HybridPartNode: React.FC<{
   onMove,
   controlsRef,
 }) => {
-  const groupRef = useRef<THREE.Group>(null);
+  const outerRef = useRef<THREE.Group>(null);
+  const pivotRef = useRef<THREE.Group>(null);
   const latchRef = useRef<THREE.Mesh>(null);
   const [glbFailed, setGlbFailed] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [pinHovered, setPinHovered] = useState(false);
   const fadeRef = useRef<number>(lifecycle === 'removed' ? 0 : 1);
 
   const isRemoved = lifecycle === 'removed';
@@ -715,7 +1265,6 @@ const HybridPartNode: React.FC<{
   const isGhost = (xrayMode && !isActive && !isSelected) || (isRemoved && showRemovedGhost);
   const baseOpacity = part.opacity ?? 1;
 
-  // Outline color: Gold for selected, Cyan for active step target, soft Ice-White for hover — NEVER solid orange tint
   const outlineColor = isSelected
     ? '#fbbf24'
     : isActive
@@ -725,16 +1274,24 @@ const HybridPartNode: React.FC<{
         : null;
 
   const liftVec = part.liftVector ?? [0, 1.35, 0];
+  const animCfg = useMemo(() => resolvePartAnimConfig(part, activeStep), [part, activeStep]);
+  const hasHinge = Boolean(
+    animCfg.hingePivot && animCfg.hingeAxis && typeof animCfg.hingeAngleDeg === 'number'
+  );
+  const hasSlide = Boolean(animCfg.slideVector);
+  const pivotLocal: Vec3 = animCfg.hingePivot ?? [0, 0, 0];
 
-  // Base target position (handles Step 12 isolated face-up LCD + Digitizer orientation cleanly)
   const baseTarget = useMemo(() => {
     if (activeStep.isolatedBenchView) {
-      if (part.id === 'part_lower_lcd') {
-        return new THREE.Vector3(0, -0.1, 0.25);
-      }
-      if (part.id === 'part_digitizer') {
-        return new THREE.Vector3(0, 0.24, 0.25);
-      }
+      if (part.id === 'part_lower_lcd') return new THREE.Vector3(0, -0.1, 0.25);
+      if (part.id === 'part_digitizer') return new THREE.Vector3(0, 0.24, 0.25);
+      // Isolated Upper Clamshell Lid bench views (Upper LCD Guide Steps 11–14)
+      if (part.id === 'part_upper_lid') return new THREE.Vector3(0, -0.25, 0);
+      if (part.id === 'part_upper_bezel_pads') return new THREE.Vector3(0, 0.22, 0);
+      if (part.id === 'part_upper_cover') return new THREE.Vector3(0, 0.28, 0);
+      if (part.id === 'part_upper_lcd') return new THREE.Vector3(0, 0.14, 0.1);
+      if (part.id === 'part_speakers_flex') return new THREE.Vector3(0, 0.34, -0.35);
+      if (part.id === 'part_camera_flex') return new THREE.Vector3(0, 0.36, -3.1);
     }
     return new THREE.Vector3(
       part.position[0] + part.explodedOffset[0] * explosion,
@@ -746,55 +1303,81 @@ const HybridPartNode: React.FC<{
   const animPosRef = useRef(baseTarget.clone());
 
   useFrame((state, delta) => {
-    if (!groupRef.current) return;
+    if (!outerRef.current) return;
 
-    // Smooth visibility fade for removed parts
     const goalFade = isRemoved ? (showRemovedGhost ? 0.06 : 0) : 1;
     fadeRef.current = THREE.MathUtils.lerp(fadeRef.current, goalFade, Math.min(1, delta * 8.5));
     const shouldHide = isRemoved && !showRemovedGhost && fadeRef.current < 0.015;
-    groupRef.current.visible = !shouldHide;
+    outerRef.current.visible = !shouldHide;
 
     if (shouldHide) return;
 
     if (!(editMode && isSelected)) {
       const target = baseTarget.clone();
+      const wave = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 2.2);
+
       if (isRemoved) {
         target.x += liftVec[0] * 1.85;
         target.y += liftVec[1] * 2.15;
         target.z += liftVec[2] * 1.85;
       } else if (isActive) {
-        // Subtle rhythmic lift cue along liftVector (teardown lifts up; reassembly lowers down)
-        const wave = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 2.4);
-        const factor =
-          activeStep.isolatedBenchView && part.id === 'part_digitizer'
-            ? reassemblyMode
-              ? 0.22 + (1 - wave) * 0.55
-              : 0.42 + wave * 0.52
-            : reassemblyMode
-              ? 0.06 + (1 - wave) * 0.28
-              : 0.14 + wave * 0.28;
-        target.x += liftVec[0] * factor;
-        target.y += liftVec[1] * factor;
-        target.z += liftVec[2] * factor;
+        if (hasSlide && animCfg.slideVector) {
+          // Smooth directional slide animation (e.g. SD card sliding out of side slot!)
+          const slideFactor = reassemblyMode ? 0.15 + (1 - wave) * 0.72 : 0.45 + wave * 0.55;
+          target.x += animCfg.slideVector[0] * slideFactor;
+          target.y += animCfg.slideVector[1] * slideFactor;
+          target.z += animCfg.slideVector[2] * slideFactor;
+        } else if (hasHinge) {
+          // Keep hinged part anchored near its hinge pivot (gentle clearance lift for IR/Wi-Fi/MB)
+          const tinyClearance =
+            part.id === 'part_ir_board' || part.id === 'part_wifi_board'
+              ? 0.45 + wave * 0.16
+              : part.id === 'part_motherboard'
+                ? 0.22
+                : 0.05;
+          target.y += tinyClearance;
+        } else {
+          const factor =
+            activeStep.isolatedBenchView && part.id === 'part_digitizer'
+              ? reassemblyMode
+                ? 0.22 + (1 - wave) * 0.55
+                : 0.42 + wave * 0.52
+              : reassemblyMode
+                ? 0.06 + (1 - wave) * 0.28
+                : 0.16 + wave * 0.28;
+          target.x += liftVec[0] * factor;
+          target.y += liftVec[1] * factor;
+          target.z += liftVec[2] * factor;
+        }
       }
 
-      animPosRef.current.lerp(target, Math.min(1, delta * 7.5));
-      groupRef.current.position.copy(animPosRef.current);
+      animPosRef.current.lerp(target, Math.min(1, delta * 7.2));
+      outerRef.current.position.copy(animPosRef.current);
 
-      // On Step 10 (motherboard underside hinge flip), gently tilt board toward top edge (-Z) so underside ZIF is visible
-      if (part.id === 'part_motherboard') {
-        const wantTilt = isActive && activeStep.id === 'step_10_mb_flip_underside' ? -0.26 : 0;
-        groupRef.current.rotation.x = THREE.MathUtils.lerp(
-          groupRef.current.rotation.x,
-          wantTilt,
-          Math.min(1, delta * 5.5)
-        );
+      // Apply smooth pivot-based hinge/book-fold rotation
+      if (pivotRef.current) {
+        let goalX = 0;
+        let goalY = 0;
+        let goalZ = 0;
+        if (isActive && hasHinge && animCfg.hingeAxis && typeof animCfg.hingeAngleDeg === 'number') {
+          const gentleBreath = Math.sin(state.clock.elapsedTime * 1.8) * 3.0;
+          const deg = reassemblyMode
+            ? animCfg.hingeAngleDeg * 0.65 - gentleBreath
+            : animCfg.hingeAngleDeg + gentleBreath;
+          const rad = THREE.MathUtils.degToRad(deg);
+          if (animCfg.hingeAxis === 'x') goalX = rad;
+          else if (animCfg.hingeAxis === 'y') goalY = rad;
+          else goalZ = rad;
+        }
+        pivotRef.current.rotation.x = THREE.MathUtils.lerp(pivotRef.current.rotation.x, goalX, Math.min(1, delta * 5.8));
+        pivotRef.current.rotation.y = THREE.MathUtils.lerp(pivotRef.current.rotation.y, goalY, Math.min(1, delta * 5.8));
+        pivotRef.current.rotation.z = THREE.MathUtils.lerp(pivotRef.current.rotation.z, goalZ, Math.min(1, delta * 5.8));
       }
     }
 
     // Animate ZIF flip-latch opening when active
     if (latchRef.current && part.kind === 'zif') {
-      const openAngle = isActive ? (reassemblyMode ? 0.25 : 1.05) : 0;
+      const openAngle = isActive ? (reassemblyMode ? 0.22 : 1.15) : 0;
       latchRef.current.rotation.x = THREE.MathUtils.lerp(
         latchRef.current.rotation.x,
         openAngle,
@@ -820,11 +1403,39 @@ const HybridPartNode: React.FC<{
   const renderProcedural = () => {
     const [sx, sy, sz] = part.size;
 
+    // Blue full-size SD Memory Card with notched corner & gold write-protect switch
+    if (part.id === 'part_sd_card') {
+      return (
+        <group>
+          <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
+            <boxGeometry args={[sx, sy, sz]} />
+            <meshStandardMaterial
+              color="#2563eb"
+              metalness={0.14}
+              roughness={0.34}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          {/* Metallic silver label recess on top of SD card */}
+          <mesh position={[-0.15, sy * 0.52, 0]}>
+            <boxGeometry args={[sx * 0.62, 0.02, sz * 0.78]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.45} metalness={0.2} />
+          </mesh>
+          {/* Write-protect side slider tab */}
+          <mesh position={[0.1, 0, -sz * 0.51]}>
+            <boxGeometry args={[0.38, sy * 0.72, 0.08]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.5} />
+          </mesh>
+        </group>
+      );
+    }
+
     // Translucent Touch Digitizer glass + thin perimeter adhesive frame + curved amber Kapton flex tail
     if (part.kind === 'digitizer') {
       return (
         <group>
-          {/* Main translucent resistive touch glass pane */}
           <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
             <boxGeometry args={[sx, sy, sz]} />
             <meshStandardMaterial
@@ -838,10 +1449,9 @@ const HybridPartNode: React.FC<{
             />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {/* Curved amber polyimide touch flex tail extending from bottom-right corner */}
-          <group position={[sx * 0.28, -0.02, sz * 0.5 + 0.48]}>
+          <group position={[sx * 0.34, -0.02, sz * 0.5 + 0.45]}>
             <mesh rotation={[0.18, 0, 0]}>
-              <boxGeometry args={[0.72, 0.032, 1.05]} />
+              <boxGeometry args={[0.56, 0.032, 0.95]} />
               <meshStandardMaterial
                 map={textures.kaptonDiffuse}
                 bumpMap={textures.kaptonBump}
@@ -853,9 +1463,8 @@ const HybridPartNode: React.FC<{
                 opacity={isGhost ? 0.06 : 0.92}
               />
             </mesh>
-            {/* Gold contact fingers at tip of digitizer ribbon */}
-            <mesh position={[0, -0.08, 0.46]} rotation={[0.18, 0, 0]}>
-              <boxGeometry args={[0.66, 0.036, 0.16]} />
+            <mesh position={[0, -0.08, 0.44]} rotation={[0.18, 0, 0]}>
+              <boxGeometry args={[0.5, 0.036, 0.16]} />
               <meshStandardMaterial color="#eab308" metalness={0.9} roughness={0.2} />
             </mesh>
           </group>
@@ -863,36 +1472,123 @@ const HybridPartNode: React.FC<{
       );
     }
 
-    // LCD Rear Kapton Polyimide Insulation Sheet
+    // LCD Rear Insulation Film (now rendered cleanly integrated into PartHardwareDetails on part_lower_lcd;
+    // keep thin translucent overlay ONLY when active or inspected so there is never an orange flat slab!)
     if (part.id === 'part_lcd_insulation') {
       return (
         <mesh>
-          <boxGeometry args={[sx, sy, sz]} />
+          <boxGeometry args={[sx, sy * 0.6, sz]} />
           <meshStandardMaterial
-            map={textures.kaptonDiffuse}
-            color="#d98218"
-            metalness={0.18}
-            roughness={0.28}
+            map={textures.lcdBackplateDiffuse}
+            bumpMap={textures.lcdBackplateBump}
+            bumpScale={0.01}
+            metalness={0.38}
+            roughness={0.36}
             transparent
-            opacity={isGhost ? 0.06 : 0.82}
-            depthWrite={false}
+            opacity={isGhost ? 0.06 : 0.94}
           />
           {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
         </mesh>
       );
     }
 
-    // Realistic Low-Profile Circle Pad Assembly (replaces old floating blue cylinder!)
+    // Step 7 Black Corner Pieces — distinct beveled L-shaped corner bumpers with screw post boss + crisp highlight
+    if (part.id === 'part_corner_left' || part.id === 'part_corner_right') {
+      const signX = part.id === 'part_corner_left' ? -1 : 1;
+      const edgeCol = outlineColor ?? (isActive ? '#38bdf8' : '#64748b');
+      return (
+        <group>
+          {/* Main L-shaped corner block base */}
+          <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
+            <boxGeometry args={[sx, sy * 0.72, sz]} />
+            <meshStandardMaterial
+              color="#293245"
+              metalness={0.16}
+              roughness={0.54}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
+            {!isGhost && <Edges threshold={15} color={edgeCol} />}
+          </mesh>
+          {/* Outer curved lip arm along corner edge */}
+          <mesh position={[signX * sx * 0.28, sy * 0.22, sz * 0.26]} castShadow={!isGhost}>
+            <boxGeometry args={[sx * 0.56, sy * 0.52, sz * 0.54]} />
+            <meshStandardMaterial
+              color="#344057"
+              metalness={0.2}
+              roughness={0.48}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
+            {!isGhost && <Edges threshold={15} color={edgeCol} />}
+          </mesh>
+          {/* Raised circular screw-post boss in the center (matches iFixit step_16.jpg!) */}
+          <mesh position={[-signX * 0.08, sy * 0.34, -0.05]}>
+            <cylinderGeometry args={[0.25, 0.29, sy * 0.54, 18]} />
+            <meshStandardMaterial
+              color="#475569"
+              metalness={0.24}
+              roughness={0.45}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
+          </mesh>
+          <mesh position={[-signX * 0.08, sy * 0.62, -0.05]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.13, 14]} />
+            <meshStandardMaterial color="#090d14" roughness={0.9} />
+          </mesh>
+        </group>
+      );
+    }
+
+    // Outer Metallic Blue Upper Lid Shell Cover with Dual 3D Outer Camera Lenses (matches iFixit #25070 Step 25!)
+    if (part.id === 'part_upper_cover') {
+      return (
+        <group>
+          <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
+            <boxGeometry args={[sx, sy, sz]} />
+            <meshStandardMaterial
+              color="#1d4ed8"
+              metalness={0.42}
+              roughness={0.28}
+              transparent={isGhost}
+              opacity={effectiveOpacity}
+            />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          {/* Subtle top hinge shoulder trim bar */}
+          <mesh position={[0, sy * 0.15, -sz * 0.48]}>
+            <boxGeometry args={[sx * 0.96, sy * 0.9, 0.45]} />
+            <meshStandardMaterial color="#172033" roughness={0.5} metalness={0.2} />
+          </mesh>
+          {/* Dual outer stereoscopic 3D camera lenses near bottom edge (just like iFixit #25070 photo!) */}
+          {[-2.4, 2.4].map((lx, i) => (
+            <group key={i} position={[lx, sy * 0.52, sz * 0.34]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.22, 0.34, 20]} />
+                <meshStandardMaterial color="#0f172a" roughness={0.35} />
+              </mesh>
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+                <circleGeometry args={[0.22, 18]} />
+                <meshStandardMaterial color="#060911" metalness={0.65} roughness={0.12} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      );
+    }
+
+    // Authentic White-Housing Circle Pad Assembly (matching iFixit step_09.jpg!)
     if (part.id === 'part_circle_pad') {
       return (
         <group>
-          {/* Low-profile dark-grey mechanical square housing */}
+          {/* White low-profile mechanical square housing */}
           <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
-            <boxGeometry args={[sx * 0.92, sy * 0.56, sz * 0.92]} />
+            <boxGeometry args={[sx * 0.92, sy * 0.58, sz * 0.92]} />
             <meshStandardMaterial
-              color="#2c3340"
-              metalness={0.32}
-              roughness={0.48}
+              color="#e6ecf2"
+              metalness={0.15}
+              roughness={0.38}
               transparent={isGhost}
               opacity={effectiveOpacity}
             />
@@ -901,18 +1597,18 @@ const HybridPartNode: React.FC<{
           {/* Diagonal screw mounting ears */}
           <mesh position={[-sx * 0.42, -0.02, -sz * 0.42]}>
             <cylinderGeometry args={[0.26, 0.26, sy * 0.45, 16]} />
-            <meshStandardMaterial color="#384152" metalness={0.45} roughness={0.4} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.55} roughness={0.35} transparent={isGhost} opacity={effectiveOpacity} />
           </mesh>
           <mesh position={[sx * 0.42, -0.02, sz * 0.42]}>
             <cylinderGeometry args={[0.26, 0.26, sy * 0.45, 16]} />
-            <meshStandardMaterial color="#384152" metalness={0.45} roughness={0.4} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.55} roughness={0.35} transparent={isGhost} opacity={effectiveOpacity} />
           </mesh>
-          {/* Brushed metal center potentiometer cap */}
-          <mesh position={[0, sy * 0.28, 0]}>
-            <cylinderGeometry args={[sx * 0.26, sx * 0.28, 0.06, 20]} />
-            <meshStandardMaterial color="#9aa6b8" metalness={0.78} roughness={0.28} transparent={isGhost} opacity={effectiveOpacity} />
+          {/* Brushed center hub ring */}
+          <mesh position={[0, sy * 0.3, 0]}>
+            <cylinderGeometry args={[sx * 0.24, sx * 0.26, 0.05, 20]} />
+            <meshStandardMaterial color="#cfd7e2" metalness={0.62} roughness={0.3} transparent={isGhost} opacity={effectiveOpacity} />
           </mesh>
-          {/* Flat textured matte-grey rubber thumb disc recessed underneath/side */}
+          {/* Matte-grey rubber thumb disc recessed underneath */}
           <mesh position={[0, -sy * 0.34, 0]}>
             <cylinderGeometry args={[sx * 0.42, sx * 0.44, 0.14, 28]} />
             <meshStandardMaterial
@@ -926,9 +1622,9 @@ const HybridPartNode: React.FC<{
               opacity={effectiveOpacity}
             />
           </mesh>
-          {/* Curved amber flex ribbon tail leading toward motherboard ZIF */}
-          <mesh position={[-sx * 0.62, -0.04, 0]}>
-            <boxGeometry args={[0.72, 0.032, 0.42]} />
+          {/* Curved amber flex ribbon tail exiting LEFT (-X) into motherboard ZIF */}
+          <mesh position={[-sx * 0.62, -0.04, -0.25]}>
+            <boxGeometry args={[0.78, 0.032, 0.42]} />
             <meshStandardMaterial
               map={textures.kaptonDiffuse}
               color="#d4841c"
@@ -942,18 +1638,24 @@ const HybridPartNode: React.FC<{
       );
     }
 
-    // IR Sensor Daughterboard with dual glossy dark-ruby optical domes
+    // IR Sensor Daughterboard with small black transceiver IC + silver lens bezel
     if (part.id === 'part_ir_board') {
       return (
         <group>
           <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
             <boxGeometry args={[sx, sy * 0.72, sz]} />
-            <meshStandardMaterial color="#0f4f3c" metalness={0.18} roughness={0.38} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial color="#146e42" metalness={0.18} roughness={0.36} transparent={isGhost} opacity={effectiveOpacity} />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {[-0.36, 0.36].map((x, i) => (
+          {/* Center IR controller IC */}
+          <mesh position={[0, sy * 0.45, 0.05]}>
+            <boxGeometry args={[0.45, 0.1, 0.45]} />
+            <meshStandardMaterial color="#161b24" roughness={0.44} />
+          </mesh>
+          {/* Dual dark-ruby optical domes facing top edge (-Z) */}
+          {[-0.24, 0.24].map((x, i) => (
             <mesh key={i} position={[x, 0.04, -sz * 0.46]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.16, 0.18, 0.2, 16]} />
+              <cylinderGeometry args={[0.14, 0.16, 0.2, 16]} />
               <meshStandardMaterial color="#2a0a12" metalness={0.25} roughness={0.12} transparent={isGhost} opacity={effectiveOpacity} />
             </mesh>
           ))}
@@ -961,18 +1663,18 @@ const HybridPartNode: React.FC<{
       );
     }
 
-    // Wi-Fi Module with silver RF shield can + coax wire loop
+    // Wi-Fi Module with green PCB top, silver RF shield, gold U.FL coax socket & right-edge board-to-board connector
     if (part.id === 'part_wifi_board') {
       return (
         <group>
           <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
             <boxGeometry args={[sx, sy * 0.55, sz]} />
-            <meshStandardMaterial color="#10523f" metalness={0.18} roughness={0.38} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial color="#187848" metalness={0.18} roughness={0.36} transparent={isGhost} opacity={effectiveOpacity} />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {/* Brushed silver RF shield can */}
-          <mesh position={[0.12, sy * 0.42, 0]} castShadow={!isGhost}>
-            <boxGeometry args={[sx * 0.72, sy * 0.6, sz * 0.76]} />
+          {/* Silver RF shield can */}
+          <mesh position={[-0.08, sy * 0.4, 0]} castShadow={!isGhost}>
+            <boxGeometry args={[sx * 0.64, sy * 0.56, sz * 0.74]} />
             <meshStandardMaterial
               color="#c8d2dc"
               metalness={0.86}
@@ -983,127 +1685,237 @@ const HybridPartNode: React.FC<{
               opacity={effectiveOpacity}
             />
           </mesh>
+          {/* Right-side black board-to-board socket bar */}
+          <mesh position={[sx * 0.42, -sy * 0.18, 0]}>
+            <boxGeometry args={[0.24, 0.14, sz * 0.76]} />
+            <meshStandardMaterial color="#181c24" roughness={0.5} />
+          </mesh>
           {/* Gold U.FL coax terminal */}
-          <mesh position={[-sx * 0.38, sy * 0.35, -sz * 0.24]}>
+          <mesh position={[-sx * 0.4, sy * 0.35, -sz * 0.32]}>
             <cylinderGeometry args={[0.1, 0.1, 0.09, 12]} />
             <meshStandardMaterial color="#eab308" metalness={0.9} roughness={0.2} />
-          </mesh>
-          {/* Thin black antenna coax lead */}
-          <mesh position={[-sx * 0.58, sy * 0.25, -sz * 0.42]} rotation={[0, 0.5, 0]}>
-            <boxGeometry args={[0.95, 0.055, 0.055]} />
-            <meshStandardMaterial color="#151922" roughness={0.75} />
           </mesh>
         </group>
       );
     }
 
-    // Volume Slider Board with metallic slider track & knob
+    // Volume Slider Board with metallic track & knob
     if (part.id === 'part_volume_board') {
       return (
         <group>
           <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
             <boxGeometry args={[sx, sy * 0.6, sz]} />
-            <meshStandardMaterial color="#105440" metalness={0.18} roughness={0.4} transparent={isGhost} opacity={effectiveOpacity} />
+            <meshStandardMaterial color="#146e42" metalness={0.18} roughness={0.4} transparent={isGhost} opacity={effectiveOpacity} />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
           <mesh position={[0, sy * 0.45, 0]}>
-            <boxGeometry args={[sx * 0.55, sy * 0.5, sz * 0.72]} />
+            <boxGeometry args={[sx * 0.55, sy * 0.5, sz * 0.76]} />
             <meshStandardMaterial color="#b4becb" metalness={0.8} roughness={0.3} transparent={isGhost} opacity={effectiveOpacity} />
           </mesh>
-          <mesh position={[sx * 0.42, sy * 0.45, -0.25]}>
-            <boxGeometry args={[0.26, 0.18, 0.44]} />
+          <mesh position={[sx * 0.44, sy * 0.45, -0.25]}>
+            <boxGeometry args={[0.24, 0.18, 0.42]} />
             <meshStandardMaterial color="#272e3b" roughness={0.55} />
           </mesh>
         </group>
       );
     }
 
-    // ZIF Connector + Translucent Amber Kapton Flex Cable with Animated Flip-Latch
-    if (part.kind === 'zif') {
-      const isBlackLatch = part.latchSide === 'black-side';
-      const bodyColor = isBlackLatch ? '#e2e8f0' : '#f1f5f9';
-      const latchColor = isBlackLatch ? '#181c24' : '#f8fafc';
-      const accentStripe = isBlackLatch ? '#111827' : '#d4841c';
+    // L/R Shoulder Button + Spring + Tactile Switch Bracket (for Shoulder Buttons Guide)
+    if (part.id === 'part_l_bumper_assy' || part.id === 'part_r_bumper_assy') {
       return (
         <group>
-          {/* Translucent amber/copper Kapton flex ribbon */}
-          <mesh position={[0, 0, sz * 0.16]} castShadow={!isGhost}>
-            <boxGeometry args={[sx * 0.9, sy * 0.42, sz * 0.85]} />
+          <mesh castShadow={!isGhost}>
+            <boxGeometry args={[sx, sy * 0.65, sz * 0.65]} />
+            <meshStandardMaterial color="#343f54" metalness={0.28} roughness={0.4} transparent={isGhost} opacity={effectiveOpacity} />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          {/* Steel torsion spring coil */}
+          <mesh position={[0, 0.05, sz * 0.34]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.14, 0.14, 0.52, 14]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.9} roughness={0.22} />
+          </mesh>
+          {/* Amber tactile micro-switch flex */}
+          <mesh position={[0, -0.06, sz * 0.45]}>
+            <boxGeometry args={[0.68, 0.04, 0.55]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8d22" metalness={0.32} roughness={0.3} />
+          </mesh>
+        </group>
+      );
+    }
+
+    // Upper LCD Panel / Stereo Speakers / Camera Flex / Upper Bezel Pads (for Upper LCD Guide #25070)
+    if (part.id === 'part_upper_lcd') {
+      return (
+        <group>
+          <mesh castShadow={!isGhost}>
+            <boxGeometry args={[sx, sy, sz]} />
+            <meshStandardMaterial color="#bfc8d4" metalness={0.82} roughness={0.26} transparent={isGhost} opacity={effectiveOpacity} />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          <mesh position={[0, sy * 0.52, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[sx - 0.55, sz - 0.55]} />
+            <meshStandardMaterial map={textures.lcdGlassDiffuse} roughness={0.08} metalness={0.2} />
+          </mesh>
+        </group>
+      );
+    }
+
+    if (part.id === 'part_speakers_flex') {
+      return (
+        <group>
+          {/* Left & Right speaker capsules */}
+          {[-sx * 0.42, sx * 0.42].map((x, i) => (
+            <mesh key={i} position={[x, 0, 0]} castShadow={!isGhost}>
+              <boxGeometry args={[1.65, sy, 2.2]} />
+              <meshStandardMaterial color="#1f2532" metalness={0.32} roughness={0.44} transparent={isGhost} opacity={effectiveOpacity} />
+              {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+            </mesh>
+          ))}
+          {/* Connecting amber flex ribbon across the top */}
+          <mesh position={[0, 0.04, -0.75]}>
+            <boxGeometry args={[sx * 0.84, 0.04, 0.55]} />
+            <meshStandardMaterial map={textures.kaptonDiffuse} color="#df8e22" metalness={0.32} roughness={0.28} />
+          </mesh>
+        </group>
+      );
+    }
+
+    if (part.id === 'part_camera_flex') {
+      return (
+        <group>
+          <mesh castShadow={!isGhost}>
+            <boxGeometry args={[sx, sy * 0.55, sz * 0.65]} />
+            <meshStandardMaterial color="#1f2634" metalness={0.35} roughness={0.38} transparent={isGhost} opacity={effectiveOpacity} />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+          </mesh>
+          {[-1.8, 0, 1.8].map((x, i) => (
+            <mesh key={i} position={[x, sy * 0.35, 0]}>
+              <cylinderGeometry args={[0.32, 0.34, 0.16, 18]} />
+              <meshStandardMaterial color="#0d1320" metalness={0.5} roughness={0.14} />
+            </mesh>
+          ))}
+        </group>
+      );
+    }
+
+    if (part.id === 'part_upper_bezel_pads') {
+      const corners: [number, number][] = [
+        [-6.4, -3.55],
+        [6.4, -3.55],
+        [-6.4, 3.55],
+        [6.4, 3.55],
+      ];
+      return (
+        <group>
+          {corners.map(([cx, cz], i) => (
+            <mesh key={i} position={[cx, 0, cz]}>
+              <boxGeometry args={[0.58, 0.14, 0.58]} />
+              <meshStandardMaterial color="#181c24" roughness={0.92} />
+              {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
+            </mesh>
+          ))}
+        </group>
+      );
+    }
+
+    // ZIF Connector + Translucent Amber Kapton Flex Cable oriented to exact physical entry direction!
+    if (part.kind === 'zif') {
+      const isBlackLatch = part.latchSide === 'black-side';
+      const bodyColor = isBlackLatch ? '#e8eef5' : '#f1f5f9';
+      const latchColor = isBlackLatch ? '#141820' : '#f8fafc';
+      // Rotate local ZIF so ribbon enters from true physical direction ('bottom' = default +Z)
+      const dirRotY =
+        part.ribbonEntryDir === 'top'
+          ? Math.PI
+          : part.ribbonEntryDir === 'right'
+            ? Math.PI / 2
+            : part.ribbonEntryDir === 'left'
+              ? -Math.PI / 2
+              : 0;
+
+      return (
+        <group rotation={[0, dirRotY, 0]}>
+          {/* Translucent amber/copper Kapton flex ribbon extending outward in +Z (entry side) */}
+          <mesh position={[0, 0.01, sz * 0.28]} castShadow={!isGhost}>
+            <boxGeometry args={[sx * 0.88, sy * 0.42, sz * 0.92]} />
             <meshStandardMaterial
               map={textures.kaptonDiffuse}
               bumpMap={textures.kaptonBump}
               bumpScale={0.006}
-              color="#d8861e"
-              metalness={0.32}
-              roughness={0.28}
+              color="#df8d22"
+              metalness={0.34}
+              roughness={0.26}
               transparent
-              opacity={isGhost ? 0.06 : 0.9}
+              opacity={isGhost ? 0.06 : 0.94}
             />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {/* Black stripe indicator for the black-stripe wide ribbon */}
+          {/* Distinct black stripe on the black-stripe wide ribbon (P9) */}
           {isBlackLatch && (
-            <mesh position={[0, sy * 0.25, sz * 0.34]}>
-              <boxGeometry args={[sx * 0.86, 0.015, sz * 0.18]} />
-              <meshStandardMaterial color={accentStripe} roughness={0.6} />
+            <mesh position={[0, sy * 0.28, sz * 0.42]}>
+              <boxGeometry args={[sx * 0.84, 0.018, sz * 0.22]} />
+              <meshStandardMaterial color="#0d1117" roughness={0.62} />
             </mesh>
           )}
-          {/* White/Cream ZIF connector housing body */}
-          <mesh position={[0, sy * 0.55, -sz * 0.26]} castShadow={!isGhost}>
-            <boxGeometry args={[sx * 1.02, sy * 1.15, sz * 0.42]} />
+          {/* Realistic 3D ZIF connector housing body */}
+          <mesh position={[0, sy * 0.65, -sz * 0.22]} castShadow={!isGhost}>
+            <boxGeometry args={[sx * 1.04, sy * 1.3, sz * 0.44]} />
             <meshStandardMaterial
               color={bodyColor}
-              roughness={0.36}
+              roughness={0.34}
               metalness={0.08}
               transparent={isGhost}
               opacity={effectiveOpacity}
             />
+            {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          {/* Animated flip-up ZIF latch bail */}
-          <mesh
-            ref={latchRef}
-            position={[0, sy * 1.12, -sz * 0.36]}
-          >
-            <boxGeometry args={[sx * 0.94, sy * 0.55, sz * 0.26]} />
+          {/* Metallic micro-pin row along rear solder edge of ZIF housing */}
+          <mesh position={[0, sy * 0.2, -sz * 0.46]}>
+            <boxGeometry args={[sx * 0.92, sy * 0.32, 0.08]} />
+            <meshStandardMaterial color="#d8e0ea" metalness={0.92} roughness={0.2} />
+          </mesh>
+          {/* Contrasting animated flip-up ZIF latch bail (WHITE vs BLACK clearly visible!) */}
+          <mesh ref={latchRef} position={[0, sy * 1.32, -sz * 0.32]}>
+            <boxGeometry args={[sx * 0.96, sy * 0.68, sz * 0.3]} />
             <meshStandardMaterial
               color={latchColor}
-              roughness={0.32}
-              metalness={0.1}
+              roughness={0.3}
+              metalness={0.12}
               emissive={isActive ? '#38bdf8' : '#000000'}
-              emissiveIntensity={isActive ? 0.22 : 0}
+              emissiveIntensity={isActive ? 0.26 : 0}
             />
           </mesh>
         </group>
       );
     }
 
-    // L/R Shoulder Kapton Flex Ribbons with press-fit socket block
+    // L/R Shoulder Press-Fit Socket Connectors on the motherboard
     if (part.kind === 'ribbon') {
       return (
         <group>
           <mesh castShadow={!isGhost}>
-            <boxGeometry args={[sx, sy * 0.6, sz]} />
+            <boxGeometry args={[sx, sy * 0.65, sz]} />
             <meshStandardMaterial
               map={textures.kaptonDiffuse}
               bumpMap={textures.kaptonBump}
               bumpScale={0.006}
-              color="#d8861e"
+              color="#df8d22"
               metalness={0.34}
               roughness={0.28}
               transparent
-              opacity={isGhost ? 0.06 : 0.92}
+              opacity={isGhost ? 0.06 : 0.94}
             />
             {outlineColor && !isGhost && <Edges threshold={15} color={outlineColor} />}
           </mesh>
-          <mesh position={[0, sy * 0.9, 0]}>
-            <boxGeometry args={[sx * 0.45, sy * 1.4, sz * 0.58]} />
+          <mesh position={[0, sy * 1.0, 0]}>
+            <boxGeometry args={[sx * 0.54, sy * 1.5, sz * 0.62]} />
             <meshStandardMaterial color="#1e2430" roughness={0.42} metalness={0.15} />
           </mesh>
         </group>
       );
     }
 
-    // Default procedural part (rubber bumpers, corner trim brackets, imported guide placeholders)
+    // Default procedural part (rubber bumpers, charging port, power/ABXY pads, imported guide parts)
     return (
       <mesh castShadow={!isGhost} receiveShadow={!isGhost}>
         <boxGeometry args={[sx, sy, sz]} />
@@ -1120,24 +1932,47 @@ const HybridPartNode: React.FC<{
     );
   };
 
-  // Show 3D HTML badge ONLY for active-step or selected parts when showLabels is ON
-  const showPartBadge =
+  // Show compact numbered 3D anchor pin for active-step focus parts (or selected part) — ZERO text overlap!
+  const showAnchorPin =
     showLabels &&
     !isRemoved &&
-    (isSelected ||
-      (isActive &&
-        (part.kind === 'zif' ||
-          part.kind === 'ribbon' ||
-          part.kind === 'digitizer' ||
-          part.kind === 'battery' ||
-          part.kind === 'module' ||
-          part.id === 'part_lower_lcd')));
+    (isSelected || (isActive && typeof pinNumber === 'number'));
+
+  const pinOffset = useMemo(
+    () => computeRadialPinOffset(part, pinNumber ?? 1),
+    [part, pinNumber]
+  );
 
   const latchLocalized = translateLatchSide(part.latchSide, locale);
+  const arrowDir: Vec3 = hasSlide && animCfg.slideVector ? animCfg.slideVector : [0, 1, 0];
+  const showActionArrow =
+    isActive &&
+    !isRemoved &&
+    (part.kind === 'shell' ||
+      part.kind === 'battery' ||
+      part.kind === 'digitizer' ||
+      part.kind === 'lcd' ||
+      part.kind === 'pcb' ||
+      part.kind === 'bracket' ||
+      part.id === 'part_circle_pad' ||
+      part.id === 'part_sd_card' ||
+      part.id === 'part_ir_board' ||
+      part.id === 'part_wifi_board' ||
+      part.id === 'part_volume_board' ||
+      part.id === 'part_l_bumper_assy' ||
+      part.id === 'part_r_bumper_assy');
+
+  const arrowPos: Vec3 = hasSlide && animCfg.slideVector
+    ? [
+        Math.sign(animCfg.slideVector[0]) * (part.size[0] * 0.55 + 0.45),
+        part.size[1] * 0.45,
+        Math.sign(animCfg.slideVector[2]) * (part.size[2] * 0.55 + 0.45),
+      ]
+    : [0, part.size[1] * 0.5 + 0.65, 0];
 
   const inner = (
     <group
-      ref={groupRef}
+      ref={outerRef}
       position={[baseTarget.x, baseTarget.y, baseTarget.z]}
       rotation={part.rotation ? (part.rotation as [number, number, number]) : [0, 0, 0]}
       onClick={handleClick}
@@ -1152,90 +1987,87 @@ const HybridPartNode: React.FC<{
         document.body.style.cursor = 'auto';
       }}
     >
-      {part.meshUrl && !glbFailed ? (
-        <Suspense fallback={renderProcedural()}>
-          <SchematicGlbMesh
-            url={part.meshUrl}
-            partId={part.id}
-            partKind={part.kind}
-            scale={part.meshScale ?? 100}
-            color={part.color}
-            outlineColor={outlineColor}
+      {/* Nested hinge pivot group: rotates cleanly around pivotLocal without shifting the hinge axis */}
+      <group ref={pivotRef} position={pivotLocal}>
+        <group position={[-pivotLocal[0], -pivotLocal[1], -pivotLocal[2]]}>
+          {part.meshUrl && !glbFailed ? (
+            <Suspense fallback={renderProcedural()}>
+              <SchematicGlbMesh
+                url={part.meshUrl}
+                partId={part.id}
+                partKind={part.kind}
+                scale={part.meshScale ?? 100}
+                color={part.color}
+                outlineColor={outlineColor}
+                isGhost={isGhost}
+                opacity={effectiveOpacity}
+                metalness={part.metalness ?? 0.22}
+                roughness={part.roughness ?? 0.48}
+                textures={textures}
+                onFallback={() => setGlbFailed(true)}
+              />
+            </Suspense>
+          ) : (
+            renderProcedural()
+          )}
+
+          <PartHardwareDetails
+            part={part}
+            textures={textures}
             isGhost={isGhost}
             opacity={effectiveOpacity}
-            metalness={part.metalness ?? 0.22}
-            roughness={part.roughness ?? 0.48}
-            textures={textures}
-            onFallback={() => setGlbFailed(true)}
+            isolatedBenchView={activeStep.isolatedBenchView}
           />
-        </Suspense>
-      ) : (
-        renderProcedural()
-      )}
 
-      {/* Layered multi-material hardware details (PCB traces, shields, battery label, LCD glass, L/R buttons) */}
-      <PartHardwareDetails
-        part={part}
-        textures={textures}
-        isGhost={isGhost}
-        opacity={effectiveOpacity}
-        isolatedBenchView={activeStep.isolatedBenchView}
-      />
+          {/* Crisp directional lift / pry / slide arrow cue on active parts */}
+          {showActionArrow && (
+            <DirectionArrowCue
+              position={arrowPos}
+              direction={arrowDir}
+              color={reassemblyMode ? '#22c55e' : '#38bdf8'}
+              invert={reassemblyMode}
+              scale={part.kind === 'shell' || part.kind === 'pcb' ? 1.05 : 0.78}
+            />
+          )}
 
-      {/* Crisp directional lift arrow cue on active primary parts */}
-      {isActive &&
-        !isRemoved &&
-        (part.kind === 'shell' ||
-          part.kind === 'battery' ||
-          part.kind === 'digitizer' ||
-          part.kind === 'lcd' ||
-          part.kind === 'pcb' ||
-          part.id === 'part_circle_pad') && (
-          <LiftArrowCue
-            position={[0, part.size[1] * 0.5 + 0.65, 0]}
-            color={reassemblyMode ? '#22c55e' : '#38bdf8'}
-            invert={reassemblyMode}
-            scale={part.kind === 'shell' || part.kind === 'pcb' ? 1.1 : 0.85}
-          />
-        )}
-
-      {/* Compact dark translucent pill callout with thin vertical pointer line */}
-      {showPartBadge && (
-        <Html
-          position={[
-            part.id === 'ribbon_volume_board' ? -0.9 : 0,
-            part.size[1] * 0.5 +
-              (part.id === 'part_battery'
-                ? 1.45
-                : part.id === 'part_volume_board'
-                  ? 1.25
-                  : part.id === 'part_ir_board'
-                    ? 0.55
-                    : 0.9),
-            part.id === 'part_battery' ? -0.9 : part.id === 'ribbon_volume_board' ? 0.55 : 0,
-          ]}
-          center
-          distanceFactor={16}
-        >
-          <div className={`viewport-pill ${isSelected ? 'selected' : ''}`}>
-            <span className="pill-dot" style={{ background: isSelected ? '#fbbf24' : '#38bdf8' }} />
-            <span>
-              {part.name}
-              {latchLocalized ? ` (${latchLocalized})` : ''}
-            </span>
-          </div>
-          <div className="pill-stem" />
-        </Html>
-      )}
+          {/* Clean Numbered 3D Anchor Pin (`1`, `2`, `3`...) with thin radially fanned leader line & hover-expand pill */}
+          {showAnchorPin && (
+            <group position={[0, part.size[1] * 0.35, 0]}>
+              <PinLeaderStem to={pinOffset} color={isSelected ? '#fbbf24' : '#38bdf8'} />
+              <Html position={pinOffset} center zIndexRange={[20, 0]}>
+                <div
+                  className={`viewport-pin-wrap ${isSelected ? 'selected' : ''} ${pinHovered || isSelected ? 'expanded' : ''}`}
+                  onMouseEnter={() => setPinHovered(true)}
+                  onMouseLeave={() => setPinHovered(false)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect();
+                  }}
+                >
+                  <span className="viewport-pin-badge">
+                    {pinNumber ?? '•'}
+                  </span>
+                  {(pinHovered || isSelected) && (
+                    <span className="viewport-pin-tooltip">
+                      {part.name}
+                      {latchLocalized ? ` (${latchLocalized})` : ''}
+                    </span>
+                  )}
+                </div>
+              </Html>
+            </group>
+          )}
+        </group>
+      </group>
     </group>
   );
 
-  if (editMode && isSelected && groupRef.current && !isRemoved) {
+  if (editMode && isSelected && outerRef.current && !isRemoved) {
     return (
       <>
         {inner}
         <TransformControls
-          object={groupRef.current}
+          object={outerRef.current}
           mode="translate"
           size={0.65}
           onMouseDown={() => {
@@ -1243,8 +2075,8 @@ const HybridPartNode: React.FC<{
           }}
           onMouseUp={() => {
             if (controlsRef.current) controlsRef.current.enabled = true;
-            if (groupRef.current) {
-              const p = groupRef.current.position;
+            if (outerRef.current) {
+              const p = outerRef.current.position;
               onMove([
                 Number((p.x - part.explodedOffset[0] * explosion).toFixed(2)),
                 Number((p.y - part.explodedOffset[1] * explosion).toFixed(2)),
@@ -1260,10 +2092,10 @@ const HybridPartNode: React.FC<{
   return inner;
 };
 
-// Realistic metallic JIS #00 screw (slotted Phillips cross head + threaded shaft + color-coded collar ring)
+// Realistic metallic JIS #00 screw with compact non-overlapping numbered pin
 const ScrewNode: React.FC<{
   screw: RepairScrew;
-  screwIndex: number;
+  screwPin?: number;
   lifecycle: LifecycleState;
   explosion: number;
   isSelected: boolean;
@@ -1274,7 +2106,7 @@ const ScrewNode: React.FC<{
   onSelect: () => void;
 }> = ({
   screw,
-  screwIndex,
+  screwPin,
   lifecycle,
   explosion,
   isSelected,
@@ -1286,6 +2118,7 @@ const ScrewNode: React.FC<{
 }) => {
   const groupRef = useRef<THREE.Group>(null);
   const spinRef = useRef<THREE.Group>(null);
+  const [hovered, setHovered] = useState(false);
   const isRemoved = lifecycle === 'removed';
   const isActive = lifecycle === 'active';
   const shankLen = Math.max(0.24, Math.min(0.82, screw.lengthMm * 0.1));
@@ -1320,7 +2153,6 @@ const ScrewNode: React.FC<{
     }
     groupRef.current.position.lerp(target, Math.min(1, delta * 8));
 
-    // Gently rotate screw while actively backing out (CCW) or driving in (CW)
     if (spinRef.current) {
       if (isActive) {
         spinRef.current.rotation.y += delta * (reassemblyMode ? -2.8 : 2.8);
@@ -1335,8 +2167,6 @@ const ScrewNode: React.FC<{
   const ghost = isRemoved && showRemovedGhost;
   const headColor = status === 'reinstalled' ? '#86efac' : isBlackOxide ? '#3a4250' : '#d6dde6';
   const collarColor = status === 'reinstalled' ? '#22c55e' : screw.color;
-  // Stagger label elevation slightly for dense screw sets (e.g. 10 motherboard screws) to avoid overlap
-  const labelHeight = 0.62 + (screwIndex % 3) * 0.22;
 
   return (
     <group
@@ -1349,7 +2179,6 @@ const ScrewNode: React.FC<{
       }}
     >
       <group ref={spinRef}>
-        {/* Metallic JIS #00 pan/dome screw head */}
         <mesh position={[0, 0.09, 0]} castShadow={!ghost}>
           <cylinderGeometry args={[0.19, 0.21, 0.09, 18]} />
           <meshStandardMaterial
@@ -1361,7 +2190,6 @@ const ScrewNode: React.FC<{
           />
         </mesh>
 
-        {/* Recessed Phillips / JIS #00 cross-slot detail on top of screw head */}
         {!ghost && (
           <group position={[0, 0.138, 0]}>
             <mesh>
@@ -1375,7 +2203,6 @@ const ScrewNode: React.FC<{
           </group>
         )}
 
-        {/* Color-coded magnetic-mat collar ring around screw head base */}
         <mesh position={[0, 0.04, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[0.23, 0.032, 8, 20]} />
           <meshStandardMaterial
@@ -1388,7 +2215,6 @@ const ScrewNode: React.FC<{
           />
         </mesh>
 
-        {/* Threaded metallic shaft */}
         <mesh position={[0, -shankLen * 0.5 + 0.03, 0]}>
           <cylinderGeometry args={[0.082, 0.072, shankLen, 12]} />
           <meshStandardMaterial
@@ -1401,36 +2227,43 @@ const ScrewNode: React.FC<{
         </mesh>
       </group>
 
-      {/* Directional unscrew / drive arrow on active step screws */}
       {isActive && !ghost && (
-        <LiftArrowCue
-          position={[0, 0.42, 0]}
+        <DirectionArrowCue
+          position={[0, 0.36, 0]}
           color={reassemblyMode ? '#22c55e' : screw.color}
           invert={reassemblyMode}
-          scale={0.52}
+          scale={0.48}
         />
       )}
 
-      {/* Clean label ONLY for screws belonging to the current step (or explicitly selected) */}
+      {/* Compact color-coded screw pin badge with hover-expand label (zero clutter on 10-screw Step 9!) */}
       {showLabels && !ghost && (isActive || isSelected) && (
-        <Html position={[0, labelHeight, 0]} center distanceFactor={15}>
+        <Html position={[0, 0.72, 0]} center zIndexRange={[15, 0]}>
           <div
-            className={`viewport-pill screw ${isSelected ? 'selected' : ''}`}
-            style={{ borderColor: screw.color }}
+            className={`viewport-pin-wrap screw ${isSelected ? 'selected' : ''} ${hovered || isSelected ? 'expanded' : ''}`}
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+            }}
           >
-            <span className="pill-dot" style={{ background: screw.color }} />
-            <span>
-              {screw.label} · {screw.lengthMm}mm
+            <span className="viewport-pin-badge screw" style={{ borderColor: screw.color, color: screw.color }}>
+              {screwPin ?? screw.label}
             </span>
+            {(hovered || isSelected) && (
+              <span className="viewport-pin-tooltip">
+                {screw.label} · {screw.lengthMm}mm
+              </span>
+            )}
           </div>
-          <div className="pill-stem" />
         </Html>
       )}
     </group>
   );
 };
 
-// Draggable 3D Hotspot Pin — rendered ONLY when active for the current step (or in Edit Mode)
+// Compact Draggable 3D Hotspot Pin — rendered ONLY when active for the current step (or in Edit Mode)
 const HotspotNode: React.FC<{
   hotspot: HotspotPin;
   isActiveStep: boolean;
@@ -1442,7 +2275,8 @@ const HotspotNode: React.FC<{
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
 }> = ({ hotspot, isActiveStep, isSelected, showLabels, editMode, onSelect, onMove, controlsRef }) => {
   const ref = useRef<THREE.Group>(null);
-  const pinColor = hotspot.color ?? '#38bdf8';
+  const [hovered, setHovered] = useState(false);
+  const pinColor = hotspot.color ?? '#f59e0b';
 
   if (!isActiveStep && !editMode && !isSelected) return null;
 
@@ -1457,7 +2291,7 @@ const HotspotNode: React.FC<{
         }}
       >
         <mesh>
-          <sphereGeometry args={[isActiveStep || isSelected ? 0.19 : 0.14, 16, 16]} />
+          <sphereGeometry args={[isActiveStep || isSelected ? 0.17 : 0.13, 16, 16]} />
           <meshStandardMaterial
             color={pinColor}
             emissive={pinColor}
@@ -1465,20 +2299,28 @@ const HotspotNode: React.FC<{
             roughness={0.25}
           />
         </mesh>
-        <mesh position={[0, -0.28, 0]}>
-          <cylinderGeometry args={[0.02, 0.02, 0.48, 8]} />
+        <mesh position={[0, -0.25, 0]}>
+          <cylinderGeometry args={[0.02, 0.02, 0.42, 8]} />
           <meshStandardMaterial color={pinColor} opacity={0.75} transparent />
         </mesh>
         {showLabels && (isActiveStep || isSelected || editMode) && (
-          <Html position={[0, 0.52, 0]} center distanceFactor={15}>
+          <Html position={[0, 0.46, 0]} center zIndexRange={[18, 0]}>
             <div
-              className={`viewport-pill hotspot ${isSelected ? 'selected' : ''}`}
-              style={{ borderColor: pinColor }}
+              className={`viewport-pin-wrap hotspot ${isSelected ? 'selected' : ''} ${hovered || isSelected ? 'expanded' : ''}`}
+              onMouseEnter={() => setHovered(true)}
+              onMouseLeave={() => setHovered(false)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect();
+              }}
             >
-              <span className="pill-dot" style={{ background: pinColor }} />
-              <span>{hotspot.label}</span>
+              <span className="viewport-pin-badge hotspot" style={{ borderColor: pinColor, color: pinColor }}>
+                !
+              </span>
+              {(hovered || isSelected) && (
+                <span className="viewport-pin-tooltip">{hotspot.label}</span>
+              )}
             </div>
-            <div className="pill-stem" />
           </Html>
         )}
       </group>
@@ -1503,7 +2345,7 @@ const HotspotNode: React.FC<{
   );
 };
 
-// Optional user-imported custom mesh (.glb / .gltf / .stl / .obj) normalized to fit the workbench
+// Optional user-imported custom mesh (.glb / .gltf / .stl / .obj)
 const ImportedCustomMesh: React.FC<{ config: CustomMeshConfig; xrayMode: boolean }> = ({
   config,
   xrayMode,
@@ -1584,6 +2426,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   screwStates,
   selected,
   cameraResetNonce,
+  partPinNumbers,
+  screwPinNumbers,
   onSelect,
   onMoveHotspot,
   onMovePart,
@@ -1598,7 +2442,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const t = UI_STRINGS[locale];
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const meshInputRef = useRef<HTMLInputElement>(null);
-  const [minDistance, setMinDistance] = useState<number>(8.5);
+  const [minDistance, setMinDistance] = useState<number>(8.0);
 
   const textures = useMemo(() => getProceduralTextures(), []);
 
@@ -1637,14 +2481,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     [screwLifecycleList]
   );
 
+  const lowerShellPart = useMemo(() => guide.parts.find((p) => p.id === 'part_lower_shell'), [guide.parts]);
+  const wifiPart = useMemo(() => guide.parts.find((p) => p.id === 'part_wifi_board'), [guide.parts]);
+  const motherboardPart = useMemo(() => guide.parts.find((p) => p.id === 'part_motherboard'), [guide.parts]);
+
   const inspectedLabel = useMemo(() => {
     if (!selected) return null;
     if (selected.type === 'part') {
       const p = guide.parts.find((x) => x.id === selected.id);
       const latchText = translateLatchSide(p?.latchSide, locale);
+      const pin = p ? partPinNumbers[p.id] : undefined;
       return p
         ? {
-            title: p.name,
+            title: `${pin ? `#${pin} ` : ''}${p.name}`,
             sub: `${p.kind.toUpperCase()}${latchText ? ` · ${t.inspectLatchPrefix}: ${latchText}` : ''}${p.description ? ` · ${p.description}` : ''}`,
           }
         : null;
@@ -1662,7 +2511,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     return h
       ? { title: `${t.inspectHotspotPrefix}: ${h.label}`, sub: h.note ?? t.inspectHotspotDefault }
       : null;
-  }, [selected, guide, locale, t]);
+  }, [selected, guide, locale, t, partPinNumbers]);
 
   return (
     <div className="viewport-shell">
@@ -1750,10 +2599,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         <color attach="background" args={['#11141a']} />
 
         {/* Soft 3-point studio workbench lighting */}
-        <ambientLight intensity={0.42} color="#dbe4f0" />
+        <ambientLight intensity={0.44} color="#dbe4f0" />
         <directionalLight
           position={[11, 19, 13]}
-          intensity={1.35}
+          intensity={1.38}
           color="#fffaf2"
           castShadow
           shadow-mapSize={[2048, 2048]}
@@ -1765,14 +2614,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           shadow-camera-bottom={-14}
           shadow-bias={-0.0004}
         />
-        <directionalLight position={[-12, 11, -10]} intensity={0.55} color="#a9ccf8" />
-        <directionalLight position={[0, 7, -14]} intensity={0.45} color="#e2e8f0" />
+        <directionalLight position={[-12, 11, -10]} intensity={0.56} color="#a9ccf8" />
+        <directionalLight position={[0, 7, -14]} intensity={0.46} color="#e2e8f0" />
 
-        {/* Offline procedural studio softbox reflections (zero external HDRI fetch) */}
+        {/* Offline procedural studio softbox reflections */}
         <Environment resolution={256} frames={1}>
           <Lightformer
             form="rect"
-            intensity={1.5}
+            intensity={1.55}
             color="#f8fafc"
             scale={[18, 10, 1]}
             position={[0, 12, 2]}
@@ -1847,10 +2696,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           maxPolarAngle={Math.PI * 0.47}
         />
 
-        {/* Optional User Mesh */}
         {guide.customMesh?.objectUrl && (
           <ImportedCustomMesh config={guide.customMesh} xrayMode={xrayMode} />
         )}
+
+        {/* Dynamic tethered cables (L/R shoulder ribbons on Step 4, Wi-Fi green coax on Step 6, underside hinge ribbon on Step 10) */}
+        <DynamicShoulderCables
+          lowerShell={lowerShellPart}
+          activeStep={activeStep}
+          explosion={explosion}
+          reassemblyMode={reassemblyMode}
+          textures={textures}
+        />
+        <DynamicWifiCoaxWire
+          wifiPart={wifiPart}
+          activeStep={activeStep}
+          explosion={explosion}
+        />
+        <DynamicUndersideHingeRibbon
+          mbPart={motherboardPart}
+          activeStep={activeStep}
+          explosion={explosion}
+          textures={textures}
+        />
 
         {/* Progressive Disassembly Hardware Parts */}
         {partStates.map(({ part, lifecycle }) => (
@@ -1860,6 +2728,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             lifecycle={lifecycle}
             activeStep={activeStep}
             explosion={explosion}
+            pinNumber={partPinNumbers[part.id]}
             isSelected={selected?.type === 'part' && selected.id === part.id}
             xrayMode={xrayMode}
             showRemovedGhost={showRemovedGhost}
@@ -1875,11 +2744,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         ))}
 
         {/* Realistic Metallic JIS #00 Screws */}
-        {screwLifecycleList.map(({ screw, lifecycle }, idx) => (
+        {screwLifecycleList.map(({ screw, lifecycle }) => (
           <ScrewNode
             key={screw.id}
             screw={screw}
-            screwIndex={idx}
+            screwPin={screwPinNumbers[screw.id]}
             lifecycle={lifecycle}
             explosion={explosion}
             isSelected={selected?.type === 'screw' && selected.id === screw.id}

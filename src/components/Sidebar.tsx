@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Download,
   FolderPlus,
@@ -8,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { RepairGuide } from '../types/repair';
+import { SEED_GUIDE_IDS } from '../data/seed-spr001-suite';
 import { Locale, translateDifficulty, UI_STRINGS } from '../i18n/translations';
 
 interface SidebarProps {
@@ -21,6 +24,27 @@ interface SidebarProps {
   onDeleteGuide: (id: string) => void;
 }
 
+interface DeviceGroup {
+  key: string;
+  label: string;
+  modelShort: string;
+  guides: RepairGuide[];
+}
+
+function difficultyTone(diff: RepairGuide['difficulty']): string {
+  switch (diff) {
+    case 'Easy':
+      return 'easy';
+    case 'Moderate':
+      return 'moderate';
+    case 'Difficult':
+    case 'Very Difficult':
+      return 'hard';
+    default:
+      return 'moderate';
+  }
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   guides,
   activeGuideId,
@@ -32,6 +56,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteGuide,
 }) => {
   const t = UI_STRINGS[locale];
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  // Group guides cleanly by device family so adding future consoles stays organized
+  const deviceGroups = useMemo<DeviceGroup[]>(() => {
+    const map = new Map<string, DeviceGroup>();
+    for (const g of guides) {
+      const modelCode = g.device.modelId.split(' ')[0] || g.device.modelId;
+      const key = `${g.device.name}::${modelCode}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.guides.push(g);
+      } else {
+        map.set(key, {
+          key,
+          label: `${g.device.name} (${modelCode})`,
+          modelShort: modelCode,
+          guides: [g],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [guides]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   return (
     <aside className="sidebar">
@@ -49,65 +99,87 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="guide-list">
-        {guides.map((guide) => {
-          const isActive = guide.id === activeGuideId;
-          const isSeed = guide.id === 'spr001-lower-lcd-replacement';
+        {deviceGroups.map((group) => {
+          const isCollapsed = Boolean(collapsed[group.key]);
+          const hasActive = group.guides.some((g) => g.id === activeGuideId);
           return (
-            <div
-              key={guide.id}
-              className={`guide-card ${isActive ? 'active' : ''}`}
-              onClick={() => onSelectGuide(guide.id)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectGuide(guide.id);
-                }
-              }}
-            >
-              <div className="guide-card-top">
-                <span className="guide-device-chip">
-                  <Cpu size={12} />
-                  {guide.device.name}
+            <div key={group.key} className={`device-folder ${hasActive ? 'has-active' : ''}`}>
+              <button
+                type="button"
+                className="device-folder-header"
+                onClick={() => toggleGroup(group.key)}
+                aria-expanded={!isCollapsed}
+              >
+                <span className="device-folder-left">
+                  {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  <Cpu size={13} className="device-folder-icon" />
+                  <span className="device-folder-name">{group.label}</span>
                 </span>
-                <div className="guide-card-actions" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title={t.exportJsonTitle}
-                    onClick={() => onExportGuide(guide)}
-                  >
-                    <Download size={13} />
-                  </button>
-                  {!isSeed && (
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      title={t.deleteGuideTitle}
-                      onClick={() => onDeleteGuide(guide.id)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
+                <span className="device-folder-count mono">{group.guides.length}</span>
+              </button>
+
+              {!isCollapsed && (
+                <div className="device-folder-items">
+                  {group.guides.map((guide) => {
+                    const isActive = guide.id === activeGuideId;
+                    const isSeed = SEED_GUIDE_IDS.has(guide.id);
+                    return (
+                      <div
+                        key={guide.id}
+                        className={`guide-card compact ${isActive ? 'active' : ''}`}
+                        onClick={() => onSelectGuide(guide.id)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectGuide(guide.id);
+                          }
+                        }}
+                      >
+                        <div className="guide-card-row-top">
+                          <div className="guide-card-title">{guide.title}</div>
+                          <div className="guide-card-actions" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title={t.exportJsonTitle}
+                              onClick={() => onExportGuide(guide)}
+                            >
+                              <Download size={12} />
+                            </button>
+                            {!isSeed && (
+                              <button
+                                type="button"
+                                className="icon-btn danger"
+                                title={t.deleteGuideTitle}
+                                onClick={() => onDeleteGuide(guide.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="guide-card-meta">
+                          {guide.difficulty && (
+                            <span className={`diff-badge diff-${difficultyTone(guide.difficulty)}`}>
+                              {translateDifficulty(guide.difficulty, locale)}
+                            </span>
+                          )}
+                          <span>
+                            {guide.steps.length} {t.stepsWord}
+                          </span>
+                          <span>•</span>
+                          <span>
+                            {guide.screws.length} {t.screwsWord}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-              <div className="guide-card-title">{guide.title}</div>
-              <div className="guide-card-meta">
-                <span>
-                  {guide.steps.length} {t.stepsWord}
-                </span>
-                <span>•</span>
-                <span>
-                  {guide.screws.length} {t.screwsWord}
-                </span>
-                {guide.difficulty && (
-                  <>
-                    <span>•</span>
-                    <span>{translateDifficulty(guide.difficulty, locale)}</span>
-                  </>
-                )}
-              </div>
+              )}
             </div>
           );
         })}

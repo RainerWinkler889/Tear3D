@@ -39,6 +39,15 @@ export interface DeviceInfo {
   notes?: string;
 }
 
+export type HingeAxis = 'x' | 'y' | 'z';
+
+export interface PartAnimationConfig {
+  hingePivot?: Vec3;
+  hingeAxis?: HingeAxis;
+  hingeAngleDeg?: number;
+  slideVector?: Vec3;
+}
+
 export interface RepairPart {
   id: string;
   name: string;
@@ -46,6 +55,10 @@ export interface RepairPart {
   layer?: number;
   removedAtStep?: number;
   liftVector?: Vec3;
+  hingePivot?: Vec3;
+  hingeAxis?: HingeAxis;
+  hingeAngleDeg?: number;
+  slideVector?: Vec3;
   meshUrl?: string;
   meshScale?: number;
   meshRotation?: Vec3;
@@ -58,6 +71,7 @@ export interface RepairPart {
   metalness?: number;
   roughness?: number;
   latchSide?: string;
+  ribbonEntryDir?: 'top' | 'bottom' | 'left' | 'right';
   fragile?: boolean;
   description?: string;
   schematicNote?: string;
@@ -124,6 +138,7 @@ export interface RepairStep {
   sourceRef?: StepSourceRef;
   referenceImageUrl?: string;
   isolatedBenchView?: boolean;
+  partAnimations?: Record<string, PartAnimationConfig>;
 }
 
 export interface CustomMeshConfig {

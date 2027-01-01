@@ -77,6 +77,11 @@
           "layer": { "type": "number" },
           "removedAtStep": { "type": "integer", "minimum": 1, "description": "1-based teardown step number at which this part is removed" },
           "liftVector": { "$ref": "#/$defs/vec3", "description": "Directional lift cue vector when actively removed or reinstalled" },
+          "hingePivot": { "$ref": "#/$defs/vec3", "description": "Optional local pivot offset [x,y,z] for book-fold or tilt animations" },
+          "hingeAxis": { "type": "string", "enum": ["x", "y", "z"], "description": "Axis of rotation for hinge/fold animation" },
+          "hingeAngleDeg": { "type": "number", "description": "Target fold/tilt angle in degrees when active" },
+          "slideVector": { "$ref": "#/$defs/vec3", "description": "Directional linear slide offset [x,y,z] when active (e.g., SD card ejection)" },
+          "ribbonEntryDir": { "type": "string", "enum": ["top", "bottom", "left", "right"], "description": "Physical direction from which a flex ribbon enters its ZIF housing" },
           "meshUrl": { "type": "string", "description": "Optional schematic .glb/.gltf/.stl/.obj asset path relative to public/" },
           "meshScale": { "type": "number" },
           "meshRotation": { "$ref": "#/$defs/vec3" },
@@ -180,7 +185,20 @@
             }
           },
           "referenceImageUrl": { "type": "string", "description": "Optional real hardware reference photo URL for this step" },
-          "isolatedBenchView": { "type": "boolean", "description": "When true, displays only the extracted sub-assembly cleanly on the workbench" }
+          "isolatedBenchView": { "type": "boolean", "description": "When true, displays only the extracted sub-assembly cleanly on the workbench" },
+          "partAnimations": {
+            "type": "object",
+            "description": "Optional per-part hinge/slide animation overrides active on this step",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "hingePivot": { "$ref": "#/$defs/vec3" },
+                "hingeAxis": { "type": "string", "enum": ["x", "y", "z"] },
+                "hingeAngleDeg": { "type": "number" },
+                "slideVector": { "$ref": "#/$defs/vec3" }
+              }
+            }
+          }
         }
       }
     }

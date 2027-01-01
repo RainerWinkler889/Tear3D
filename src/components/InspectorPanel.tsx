@@ -39,6 +39,8 @@ interface InspectorPanelProps {
   editMode: boolean;
   screwStates: Record<string, ScrewStatus>;
   ribbonStates: Record<string, RibbonStatus>;
+  partPinNumbers: Record<string, number>;
+  selectedPartId?: string | null;
   onPrev: () => void;
   onNext: () => void;
   onToggleScrew: (screwId: string) => void;
@@ -60,6 +62,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   editMode,
   screwStates,
   ribbonStates,
+  partPinNumbers,
+  selectedPartId,
   onPrev,
   onNext,
   onToggleScrew,
@@ -259,7 +263,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </section>
         )}
 
-        {/* Active Target Parts */}
+        {/* Active Target Parts synchronized 1-to-1 with 3D Numbered Anchor Pins */}
         {activeStep.targetIds.length > 0 && (
           <section className="panel-section">
             <div className="section-title">
@@ -269,15 +273,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {activeStep.targetIds.map((id) => {
                 const part = guide.parts.find((p) => p.id === id);
                 if (!part) return null;
+                const pin = partPinNumbers[id];
+                const isSel = selectedPartId === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    className="part-chip"
+                    className={`part-chip ${isSel ? 'selected' : ''}`}
                     onClick={() => onFocusPart(id)}
                   >
-                    <span className="dot" style={{ background: part.color }} />
-                    {part.name}
+                    {pin ? (
+                      <span className="inspector-pin-num">{pin}</span>
+                    ) : (
+                      <span className="dot" style={{ background: part.color }} />
+                    )}
+                    <span>{part.name}</span>
                   </button>
                 );
               })}
@@ -384,16 +394,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 const st = ribbonStates[r.id] ?? 'connected';
                 const highlight = stepRibbonSet.has(r.id);
                 const latchLabel = translateLatchSide(r.latchSide, locale);
+                const pin = partPinNumbers[r.id];
+                const isSel = selectedPartId === r.id;
                 return (
                   <button
                     key={r.id}
                     type="button"
-                    className={`ribbon-row status-${st} ${highlight ? 'current' : ''}`}
+                    className={`ribbon-row status-${st} ${highlight ? 'current' : ''} ${isSel ? 'selected' : ''}`}
                     onClick={() => {
                       onToggleRibbon(r.id);
                       onFocusPart(r.id);
                     }}
                   >
+                    {pin && <span className="inspector-pin-num">{pin}</span>}
                     <span className="ribbon-state-pill">{ribbonStatusLabel(st)}</span>
                     <span className="ribbon-name">{r.name}</span>
                     {latchLabel && <span className="latch-tag">{latchLabel}</span>}

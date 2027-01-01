@@ -1,5 +1,5 @@
 import { GuideProgress, RepairGuide } from '../types/repair';
-import { SEED_SPR001_LOWER_LCD_GUIDE } from '../data/seed-spr001-lower-lcd';
+import { SEED_GUIDE_IDS, SEED_SPR001_GUIDES } from '../data/seed-spr001-suite';
 
 const LS_GUIDES_KEY = 'tear3d.guides.v1';
 const LS_PROGRESS_PREFIX = 'tear3d.progress.v1.';
@@ -57,29 +57,35 @@ export async function loadAllGuides(): Promise<RepairGuide[]> {
     }
   }
 
-  // Always guarantee the seed Old 3DS XL (SPR-001) guide exists and stays upgraded to the latest schema revision
-  const seedIdx = guides.findIndex((g) => g.id === SEED_SPR001_LOWER_LCD_GUIDE.id);
-  if (seedIdx < 0) {
-    guides = [SEED_SPR001_LOWER_LCD_GUIDE, ...guides];
-    await saveGuide(SEED_SPR001_LOWER_LCD_GUIDE);
-  } else {
-    const existing = guides[seedIdx];
-    const needsUpgrade =
-      !existing.parts.some((p) => typeof p.removedAtStep === 'number') ||
-      !existing.steps.some((s) => Boolean(s.referenceImageUrl)) ||
-      (SEED_SPR001_LOWER_LCD_GUIDE.updatedAt &&
-        (!existing.updatedAt || existing.updatedAt < SEED_SPR001_LOWER_LCD_GUIDE.updatedAt));
-    if (needsUpgrade) {
-      const upgraded: RepairGuide = {
-        ...SEED_SPR001_LOWER_LCD_GUIDE,
-        customMesh: existing.customMesh,
-      };
-      guides[seedIdx] = upgraded;
-      await saveGuide(upgraded);
+  // Cleanly seed and upgrade all built-in SPR-001 guides WITHOUT wiping user-imported guides
+  const existingMap = new Map<string, RepairGuide>(guides.map((g) => [g.id, g]));
+  const userGuides = guides.filter((g) => !SEED_GUIDE_IDS.has(g.id));
+  const resolvedSeeds: RepairGuide[] = [];
+
+  for (const seed of SEED_SPR001_GUIDES) {
+    const existing = existingMap.get(seed.id);
+    if (!existing) {
+      resolvedSeeds.push(seed);
+      await saveGuide(seed);
+    } else {
+      const needsUpgrade =
+        !existing.parts.some((p) => typeof p.removedAtStep === 'number') ||
+        !existing.steps.some((s) => Boolean(s.referenceImageUrl)) ||
+        (seed.updatedAt && (!existing.updatedAt || existing.updatedAt < seed.updatedAt));
+      if (needsUpgrade) {
+        const upgraded: RepairGuide = {
+          ...seed,
+          customMesh: existing.customMesh,
+        };
+        resolvedSeeds.push(upgraded);
+        await saveGuide(upgraded);
+      } else {
+        resolvedSeeds.push(existing);
+      }
     }
   }
 
-  return guides;
+  return [...resolvedSeeds, ...userGuides];
 }
 
 export async function saveGuide(guide: RepairGuide): Promise<void> {

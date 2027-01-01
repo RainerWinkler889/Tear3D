@@ -10,6 +10,8 @@ import {
   Vec3,
 } from './types/repair';
 import { SEED_SPR001_LOWER_LCD_GUIDE } from './data/seed-spr001-lower-lcd';
+import { SEED_SPR001_GUIDES } from './data/seed-spr001-suite';
+import { computeStepPinMap } from './utils/stepPins';
 import {
   deleteGuide,
   getStorageLabel,
@@ -34,7 +36,7 @@ import { StepEditorDrawer } from './components/StepEditorDrawer';
 
 export const App: React.FC = () => {
   const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
-  const [guides, setGuides] = useState<RepairGuide[]>([SEED_SPR001_LOWER_LCD_GUIDE]);
+  const [guides, setGuides] = useState<RepairGuide[]>(SEED_SPR001_GUIDES);
   const [activeGuideId, setActiveGuideId] = useState<string>(SEED_SPR001_LOWER_LCD_GUIDE.id);
   const [storageLabel, setStorageLabel] = useState<string>('');
   const [displayPosition, setDisplayPosition] = useState<number>(0);
@@ -105,6 +107,11 @@ export const App: React.FC = () => {
 
   const safePosition = Math.min(displayPosition, Math.max(0, orderedSteps.length - 1));
   const activeStep = orderedSteps[safePosition] ?? activeGuide.steps[0];
+
+  const { partPinNumbers, screwPinNumbers } = useMemo(
+    () => computeStepPinMap(activeGuide, activeStep),
+    [activeGuide, activeStep]
+  );
 
   // Clear stale part selection & sync explosion factor whenever switching step or guide
   useEffect(() => {
@@ -415,6 +422,8 @@ export const App: React.FC = () => {
             screwStates={screwStates}
             selected={selected}
             cameraResetNonce={cameraResetNonce}
+            partPinNumbers={partPinNumbers}
+            screwPinNumbers={screwPinNumbers}
             onSelect={setSelected}
             onMoveHotspot={(id, pos) => handleUpdateHotspot(id, { position: pos })}
             onMovePart={handleMovePart}
@@ -454,6 +463,8 @@ export const App: React.FC = () => {
           editMode={editMode}
           screwStates={screwStates}
           ribbonStates={ribbonStates}
+          partPinNumbers={partPinNumbers}
+          selectedPartId={selected?.type === 'part' ? selected.id : null}
           onPrev={goPrev}
           onNext={goNext}
           onToggleScrew={handleToggleScrew}
