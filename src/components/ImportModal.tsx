@@ -16,33 +16,35 @@ import { extractTextFromUploadedFile, importFromGenericUrl } from '../adapters/g
 import { importFromYouTubeNotes } from '../adapters/youtubeAdapter';
 import { generateDraftWithLocalLlm, LocalLlmConfig } from '../adapters/localLlmAdapter';
 import { normalizeImportedGuide } from '../adapters';
+import { Locale, UI_STRINGS } from '../i18n/translations';
 
 type TabId = 'ifixit' | 'generic' | 'youtube' | 'llm' | 'json';
 
 interface ImportModalProps {
   open: boolean;
+  locale: Locale;
   onClose: () => void;
   onImportGuide: (guide: RepairGuide) => void;
 }
 
-export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImportGuide }) => {
+export const ImportModal: React.FC<ImportModalProps> = ({ open, locale, onClose, onImportGuide }) => {
+  const t = UI_STRINGS[locale];
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<TabId>('ifixit');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // iFixit state
-  const [ifixitInput, setIfixitInput] = useState('https://www.ifixit.com/Guide/Nintendo+3DS+XL+Motherboard+Replacement/25399');
+  const [ifixitInput, setIfixitInput] = useState(
+    'https://www.ifixit.com/Guide/Nintendo+3DS+XL+Motherboard+Replacement/25399'
+  );
   const [ifixitFallback, setIfixitFallback] = useState('');
 
-  // Generic URL / Markdown / PDF state
   const [genUrl, setGenUrl] = useState('');
   const [genTitle, setGenTitle] = useState('');
   const [genDevice, setGenDevice] = useState('');
   const [genModel, setGenModel] = useState('');
   const [genText, setGenText] = useState('');
 
-  // YouTube state
   const [ytUrl, setYtUrl] = useState('');
   const [ytTitle, setYtTitle] = useState('');
   const [ytDevice, setYtDevice] = useState('');
@@ -50,14 +52,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
     '00:30 Loosen back cover Phillips #00 screws\n01:45 Disconnect battery connector with plastic spudger\n04:10 Unlock ZIF latch and remove display ribbon carefully'
   );
 
-  // Local LLM state
   const [llmProvider, setLlmProvider] = useState<LocalLlmConfig['provider']>('ollama');
   const [llmEndpoint, setLlmEndpoint] = useState('http://localhost:11434/api/chat');
   const [llmModel, setLlmModel] = useState('llama3.2');
   const [llmSourceText, setLlmSourceText] = useState('');
   const [llmDraftJson, setLlmDraftJson] = useState('');
 
-  // Raw JSON state
   const [rawJson, setRawJson] = useState('');
 
   useEffect(() => {
@@ -114,7 +114,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
           );
           setLlmDraftJson(JSON.stringify(draft, null, 2));
           setBusy(false);
-          return; // Pause so user reviews draft JSON before saving
+          return;
         }
       } else {
         guide = normalizeImportedGuide(JSON.parse(rawJson));
@@ -143,8 +143,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
       <div className="modal-box">
         <div className="modal-header">
           <div>
-            <h3>New / Import Repair Guide</h3>
-            <p className="muted">Normalize external guides into local repair-schema.json with schematic 3D layers</p>
+            <h3>{t.importTitle}</h3>
+            <p className="muted">{t.importSubtitle}</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose}>
             <X size={16} />
@@ -153,19 +153,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
 
         <div className="modal-tabs" role="tablist">
           <button type="button" className={tab === 'ifixit' ? 'active' : ''} onClick={() => setTab('ifixit')}>
-            <Wrench size={14} /> iFixit API
+            <Wrench size={14} /> {t.tabIfixit}
           </button>
           <button type="button" className={tab === 'generic' ? 'active' : ''} onClick={() => setTab('generic')}>
-            <Globe size={14} /> URL / MD / PDF
+            <Globe size={14} /> {t.tabGeneric}
           </button>
           <button type="button" className={tab === 'youtube' ? 'active' : ''} onClick={() => setTab('youtube')}>
-            <Youtube size={14} /> YouTube Notes
+            <Youtube size={14} /> {t.tabYoutube}
           </button>
           <button type="button" className={tab === 'llm' ? 'active' : ''} onClick={() => setTab('llm')}>
-            <Bot size={14} /> Local LLM
+            <Bot size={14} /> {t.tabLlm}
           </button>
           <button type="button" className={tab === 'json' ? 'active' : ''} onClick={() => setTab('json')}>
-            <FileCode2 size={14} /> Schema JSON
+            <FileCode2 size={14} /> {t.tabJson}
           </button>
         </div>
 
@@ -173,7 +173,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
           {tab === 'ifixit' && (
             <div className="form-stack">
               <label className="field">
-                <span>iFixit Guide URL or Guide ID (Public REST API v2)</span>
+                <span>{t.ifixitInputLabel}</span>
                 <input
                   type="text"
                   value={ifixitInput}
@@ -182,12 +182,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                 />
               </label>
               <label className="field">
-                <span>Offline / Manual Fallback (Optional: paste iFixit JSON or raw HTML/text)</span>
+                <span>{t.ifixitFallbackLabel}</span>
                 <textarea
                   rows={5}
                   value={ifixitFallback}
                   onChange={(e) => setIfixitFallback(e.target.value)}
-                  placeholder="Leave blank to fetch live from ifixit.com/api/2.0/guides/{id}..."
+                  placeholder={t.ifixitFallbackPlaceholder}
                 />
               </label>
             </div>
@@ -197,7 +197,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
             <div className="form-stack">
               <div className="form-row-2">
                 <label className="field">
-                  <span>Guide Title</span>
+                  <span>{t.genericTitleLabel}</span>
                   <input
                     type="text"
                     value={genTitle}
@@ -206,7 +206,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                   />
                 </label>
                 <label className="field">
-                  <span>Device &amp; Model ID</span>
+                  <span>{t.genericModelLabel}</span>
                   <input
                     type="text"
                     value={genModel}
@@ -216,7 +216,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                 </label>
               </div>
               <label className="field">
-                <span>Source URL (Repair.wiki, ConsoleMods, Service Manual HTML)</span>
+                <span>{t.genericUrlLabel}</span>
                 <input
                   type="text"
                   value={genUrl}
@@ -226,9 +226,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
               </label>
               <div className="field">
                 <div className="field-label-row">
-                  <span>Or Paste Markdown / Notes / Upload .md, .txt, .pdf</span>
+                  <span>{t.genericPasteLabel}</span>
                   <label className="upload-pill">
-                    <Upload size={12} /> Load File
+                    <Upload size={12} /> {t.loadFile}
                     <input
                       type="file"
                       accept=".md,.txt,.pdf"
@@ -244,7 +244,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                   rows={6}
                   value={genText}
                   onChange={(e) => setGenText(e.target.value)}
-                  placeholder={'## Step 1: Back Cover\nRemove six 4.0 mm Phillips #00 screws...\n\n## Step 2: Battery\nDisconnect the battery connector with a spudger...'}
+                  placeholder={'## Step 1: Back Cover\nRemove six 4.0 mm Phillips #00 screws...'}
                 />
               </div>
             </div>
@@ -254,7 +254,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
             <div className="form-stack">
               <div className="form-row-2">
                 <label className="field">
-                  <span>YouTube URL</span>
+                  <span>{t.ytUrlLabel}</span>
                   <input
                     type="text"
                     value={ytUrl}
@@ -263,7 +263,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                   />
                 </label>
                 <label className="field">
-                  <span>Guide Title</span>
+                  <span>{t.ytTitleLabel}</span>
                   <input
                     type="text"
                     value={ytTitle}
@@ -273,7 +273,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                 </label>
               </div>
               <label className="field">
-                <span>Device Name (Optional)</span>
+                <span>{t.ytDeviceLabel}</span>
                 <input
                   type="text"
                   value={ytDevice}
@@ -282,12 +282,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                 />
               </label>
               <label className="field">
-                <span>Transcript or Timestamped Chapter Notes</span>
-                <textarea
-                  rows={6}
-                  value={ytNotes}
-                  onChange={(e) => setYtNotes(e.target.value)}
-                />
+                <span>{t.ytNotesLabel}</span>
+                <textarea rows={6} value={ytNotes} onChange={(e) => setYtNotes(e.target.value)} />
               </label>
             </div>
           )}
@@ -296,7 +292,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
             <div className="form-stack">
               <div className="form-row-3">
                 <label className="field">
-                  <span>Local Provider</span>
+                  <span>{t.llmProviderLabel}</span>
                   <select
                     value={llmProvider}
                     onChange={(e) => {
@@ -314,7 +310,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                   </select>
                 </label>
                 <label className="field">
-                  <span>Endpoint URL</span>
+                  <span>{t.llmEndpointLabel}</span>
                   <input
                     type="text"
                     value={llmEndpoint}
@@ -322,7 +318,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                   />
                 </label>
                 <label className="field">
-                  <span>Model</span>
+                  <span>{t.llmModelLabel}</span>
                   <input
                     type="text"
                     value={llmModel}
@@ -334,20 +330,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
 
               {!llmDraftJson ? (
                 <label className="field">
-                  <span>Paste Raw Guide Text / Service Manual Notes</span>
+                  <span>{t.llmSourceLabel}</span>
                   <textarea
                     rows={7}
                     value={llmSourceText}
                     onChange={(e) => setLlmSourceText(e.target.value)}
-                    placeholder="Paste unstructured repair notes here. Your local LLM will convert them into a draft repair-schema.json for review."
+                    placeholder={t.llmSourcePlaceholder}
                   />
                 </label>
               ) : (
                 <label className="field">
                   <div className="field-label-row">
-                    <span>Review &amp; Edit Draft repair-schema.json Before Importing</span>
+                    <span>{t.llmReviewLabel}</span>
                     <button type="button" className="mini-btn" onClick={() => setLlmDraftJson('')}>
-                      Back to Source Text
+                      {t.llmBackToSource}
                     </button>
                   </div>
                   <textarea
@@ -365,9 +361,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
             <div className="form-stack">
               <div className="field">
                 <div className="field-label-row">
-                  <span>Paste or Upload repair-schema.json</span>
+                  <span>{t.jsonPasteLabel}</span>
                   <label className="upload-pill">
-                    <FileText size={12} /> Load .json
+                    <FileText size={12} /> {t.loadJson}
                     <input
                       type="file"
                       accept=".json"
@@ -395,11 +391,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
 
         <div className="modal-footer">
           <button type="button" className="btn-secondary" onClick={onClose}>
-            Cancel
+            {t.cancel}
           </button>
           <button type="button" className="btn-primary" onClick={runImport} disabled={busy}>
             {busy && <Loader2 size={14} className="spin" />}
-            {tab === 'llm' && !llmDraftJson ? 'Generate Draft JSON' : 'Import into Library'}
+            {tab === 'llm' && !llmDraftJson ? t.generateDraftJson : t.importIntoLibrary}
           </button>
         </div>
       </div>

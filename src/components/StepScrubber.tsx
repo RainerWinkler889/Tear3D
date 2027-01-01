@@ -1,10 +1,12 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { RepairStep } from '../types/repair';
+import { Locale, UI_STRINGS } from '../i18n/translations';
 
 interface StepScrubberProps {
   orderedSteps: RepairStep[];
   displayPosition: number;
+  locale: Locale;
   reassemblyMode: boolean;
   onSelectPosition: (pos: number) => void;
   onToggleReassembly: () => void;
@@ -13,10 +15,12 @@ interface StepScrubberProps {
 export const StepScrubber: React.FC<StepScrubberProps> = ({
   orderedSteps,
   displayPosition,
+  locale,
   reassemblyMode,
   onSelectPosition,
   onToggleReassembly,
 }) => {
+  const t = UI_STRINGS[locale];
   const pct =
     orderedSteps.length > 1 ? Math.round((displayPosition / (orderedSteps.length - 1)) * 100) : 100;
 
@@ -27,15 +31,15 @@ export const StepScrubber: React.FC<StepScrubberProps> = ({
           type="button"
           className={`reassembly-toggle ${reassemblyMode ? 'active' : ''}`}
           onClick={onToggleReassembly}
-          title="Reverse step order and activate screw/ribbon reassembly checklist"
+          title={t.reassemblyToggleTitle}
         >
           <RefreshCw size={13} />
-          <span>{reassemblyMode ? 'Reassembly Mode' : 'Teardown Mode'}</span>
+          <span>{reassemblyMode ? t.reassemblyModeLabel : t.teardownModeLabel}</span>
         </button>
         <span className="scrubber-pct mono">{pct}%</span>
       </div>
 
-      <div className="scrubber-track" role="tablist" aria-label="Repair steps">
+      <div className="scrubber-track" role="tablist" aria-label={t.repairStepsAria}>
         {orderedSteps.map((step, idx) => {
           const isCurrent = idx === displayPosition;
           const isDone = idx < displayPosition;

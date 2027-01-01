@@ -44,6 +44,8 @@ export interface RepairPart {
   name: string;
   kind: PartKind;
   layer?: number;
+  removedAtStep?: number;
+  liftVector?: Vec3;
   meshUrl?: string;
   meshScale?: number;
   meshRotation?: Vec3;
@@ -69,6 +71,8 @@ export interface RepairScrew {
   lengthMm: number;
   captive?: boolean;
   hiddenUnder?: string;
+  removedAtStep?: number;
+  liftVector?: Vec3;
   color: string;
   position: Vec3;
   explodedOffset: Vec3;
@@ -118,6 +122,8 @@ export interface RepairStep {
   tools: string[];
   warnings: StepWarning[];
   sourceRef?: StepSourceRef;
+  referenceImageUrl?: string;
+  isolatedBenchView?: boolean;
 }
 
 export interface CustomMeshConfig {

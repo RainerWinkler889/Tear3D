@@ -4,15 +4,16 @@ import {
   Download,
   FolderPlus,
   HardDrive,
-  Layers,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { RepairGuide } from '../types/repair';
+import { Locale, translateDifficulty, UI_STRINGS } from '../i18n/translations';
 
 interface SidebarProps {
   guides: RepairGuide[];
   activeGuideId: string;
+  locale: Locale;
   storageLabel: string;
   onSelectGuide: (id: string) => void;
   onOpenImport: () => void;
@@ -23,33 +24,28 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   guides,
   activeGuideId,
+  locale,
   storageLabel,
   onSelectGuide,
   onOpenImport,
   onExportGuide,
   onDeleteGuide,
 }) => {
+  const t = UI_STRINGS[locale];
+
   return (
     <aside className="sidebar">
-      <div className="sidebar-brand">
-        <div className="brand-mark">
-          <Layers size={18} />
-        </div>
-        <div>
-          <div className="brand-title">Tear3D</div>
-          <div className="brand-sub">3D Repair Workbench</div>
-        </div>
-      </div>
-
       <div className="sidebar-cta">
         <button type="button" className="btn-primary full-width" onClick={onOpenImport}>
           <FolderPlus size={15} />
-          New / Import Guide
+          {t.newImportGuide}
         </button>
       </div>
 
       <div className="sidebar-section-label">
-        <span>Device &amp; Guide Library ({guides.length})</span>
+        <span>
+          {t.libraryTitle} ({guides.length})
+        </span>
       </div>
 
       <div className="guide-list">
@@ -79,7 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Export repair-schema.json"
+                    title={t.exportJsonTitle}
                     onClick={() => onExportGuide(guide)}
                   >
                     <Download size={13} />
@@ -88,7 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       type="button"
                       className="icon-btn danger"
-                      title="Delete guide"
+                      title={t.deleteGuideTitle}
                       onClick={() => onDeleteGuide(guide.id)}
                     >
                       <Trash2 size={13} />
@@ -98,13 +94,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <div className="guide-card-title">{guide.title}</div>
               <div className="guide-card-meta">
-                <span>{guide.steps.length} steps</span>
+                <span>
+                  {guide.steps.length} {t.stepsWord}
+                </span>
                 <span>•</span>
-                <span>{guide.screws.length} screws</span>
+                <span>
+                  {guide.screws.length} {t.screwsWord}
+                </span>
                 {guide.difficulty && (
                   <>
                     <span>•</span>
-                    <span>{guide.difficulty}</span>
+                    <span>{translateDifficulty(guide.difficulty, locale)}</span>
                   </>
                 )}
               </div>
@@ -120,7 +120,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
         <div className="footer-row muted">
           <ShieldCheck size={13} />
-          <span>Local-first · Zero telemetry</span>
+          <span>{t.localFirstBadge}</span>
         </div>
       </div>
     </aside>

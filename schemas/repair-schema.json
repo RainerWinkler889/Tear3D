@@ -75,6 +75,8 @@
             "enum": ["shell", "pcb", "battery", "lcd", "digitizer", "ribbon", "zif", "module", "bumper", "bracket"]
           },
           "layer": { "type": "number" },
+          "removedAtStep": { "type": "integer", "minimum": 1, "description": "1-based teardown step number at which this part is removed" },
+          "liftVector": { "$ref": "#/$defs/vec3", "description": "Directional lift cue vector when actively removed or reinstalled" },
           "meshUrl": { "type": "string", "description": "Optional schematic .glb/.gltf/.stl/.obj asset path relative to public/" },
           "meshScale": { "type": "number" },
           "meshRotation": { "$ref": "#/$defs/vec3" },
@@ -106,6 +108,8 @@
           "lengthMm": { "type": "number" },
           "captive": { "type": "boolean" },
           "hiddenUnder": { "type": "string" },
+          "removedAtStep": { "type": "integer", "minimum": 1, "description": "1-based teardown step number at which this screw is removed" },
+          "liftVector": { "$ref": "#/$defs/vec3", "description": "Directional unscrew/lift cue vector" },
           "color": { "type": "string" },
           "position": { "$ref": "#/$defs/vec3" },
           "explodedOffset": { "$ref": "#/$defs/vec3" },
@@ -174,7 +178,9 @@
               "url": { "type": "string" },
               "timestampSec": { "type": "number" }
             }
-          }
+          },
+          "referenceImageUrl": { "type": "string", "description": "Optional real hardware reference photo URL for this step" },
+          "isolatedBenchView": { "type": "boolean", "description": "When true, displays only the extracted sub-assembly cleanly on the workbench" }
         }
       }
     }

@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { MapPin, Plus, Trash2, X } from 'lucide-react';
 import { HotspotPin, RepairGuide, RepairStep, Vec3 } from '../types/repair';
 import { SelectedObject } from './Viewport3D';
+import { Locale, UI_STRINGS } from '../i18n/translations';
 
 interface StepEditorDrawerProps {
   guide: RepairGuide;
   activeStep: RepairStep;
+  locale: Locale;
   selected: SelectedObject | null;
   onUpdateStep: (stepId: string, patch: Partial<RepairStep>) => void;
   onAddHotspot: (hotspot: HotspotPin) => void;
@@ -19,6 +21,7 @@ interface StepEditorDrawerProps {
 export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
   guide,
   activeStep,
+  locale,
   selected,
   onUpdateStep,
   onAddHotspot,
@@ -28,6 +31,7 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
   onSelect,
   onClose,
 }) => {
+  const t = UI_STRINGS[locale];
   const [newPinLabel, setNewPinLabel] = useState('');
   const [newPinNote, setNewPinNote] = useState('');
 
@@ -59,19 +63,18 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
     <div className="editor-drawer">
       <div className="editor-header">
         <div>
-          <strong>Hotspot &amp; Step Editor</strong>
-          <span className="muted"> · Click any part or pin in 3D to drag gizmo</span>
+          <strong>{t.editorTitle}</strong>
+          <span className="muted"> · {t.editorSubtitle}</span>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} title="Close Editor">
+        <button type="button" className="icon-btn" onClick={onClose} title={t.closeEditor}>
           <X size={15} />
         </button>
       </div>
 
       <div className="editor-grid">
-        {/* Step Metadata & Notes */}
         <div className="editor-col">
           <label className="field">
-            <span>Step Title</span>
+            <span>{t.editorStepTitle}</span>
             <input
               type="text"
               value={activeStep.title}
@@ -80,7 +83,7 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
           </label>
 
           <label className="field">
-            <span>Instructions (one per line)</span>
+            <span>{t.editorInstructions}</span>
             <textarea
               rows={4}
               value={activeStep.instructions.join('\n')}
@@ -96,7 +99,7 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
           </label>
 
           <label className="field">
-            <span>Reassembly Notes (one per line)</span>
+            <span>{t.editorReassemblyNotes}</span>
             <textarea
               rows={2}
               value={(activeStep.reassemblyNotes ?? []).join('\n')}
@@ -112,7 +115,7 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
           </label>
 
           <label className="field">
-            <span>Tools (comma-separated)</span>
+            <span>{t.editorTools}</span>
             <input
               type="text"
               value={activeStep.tools.join(', ')}
@@ -120,7 +123,7 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
                 onUpdateStep(activeStep.id, {
                   tools: e.target.value
                     .split(',')
-                    .map((t) => t.trim())
+                    .map((item) => item.trim())
                     .filter(Boolean),
                 })
               }
@@ -128,28 +131,29 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
           </label>
         </div>
 
-        {/* 3D Hotspots & Selected Object XYZ Nudger */}
         <div className="editor-col">
           <div className="field-label-row">
-            <span>Step 3D Hotspot Pins ({stepHotspots.length})</span>
+            <span>
+              {t.editorHotspots} ({stepHotspots.length})
+            </span>
           </div>
 
           <div className="add-pin-row">
             <input
               type="text"
-              placeholder="Pin label (e.g. ZIF Bail)"
+              placeholder={t.editorPinLabelPlaceholder}
               value={newPinLabel}
               onChange={(e) => setNewPinLabel(e.target.value)}
             />
             <input
               type="text"
-              placeholder="Short note"
+              placeholder={t.editorPinNotePlaceholder}
               value={newPinNote}
               onChange={(e) => setNewPinNote(e.target.value)}
             />
             <button type="button" className="btn-primary compact" onClick={handleCreatePin}>
               <Plus size={13} />
-              Pin
+              {t.editorAddPin}
             </button>
           </div>
 
@@ -179,10 +183,11 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
             ))}
           </div>
 
-          {/* Numeric XYZ Coordinate Editor for Selected Part or Hotspot */}
           {selectedPart && (
             <div className="coord-box">
-              <div className="coord-title">Reposition Part: {selectedPart.name}</div>
+              <div className="coord-title">
+                {t.editorRepositionPart}: {selectedPart.name}
+              </div>
               <div className="xyz-row">
                 {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
                   <label key={axis} className="xyz-field">
@@ -205,7 +210,9 @@ export const StepEditorDrawer: React.FC<StepEditorDrawerProps> = ({
 
           {selectedHotspot && (
             <div className="coord-box">
-              <div className="coord-title">Reposition Hotspot: {selectedHotspot.label}</div>
+              <div className="coord-title">
+                {t.editorRepositionHotspot}: {selectedHotspot.label}
+              </div>
               <div className="xyz-row">
                 {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
                   <label key={axis} className="xyz-field">

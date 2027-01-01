@@ -16,10 +16,20 @@ interface IFixitLine {
   text_rendered?: string;
 }
 
+interface IFixitMediaImage {
+  medium?: string;
+  standard?: string;
+  large?: string;
+}
+
 interface IFixitStep {
   orderby?: number;
   title?: string;
   lines?: IFixitLine[];
+  media?: {
+    type?: string;
+    data?: IFixitMediaImage[];
+  };
 }
 
 interface IFixitGuidePayload {
@@ -87,6 +97,7 @@ export function parseIFixitJsonPayload(payload: IFixitGuidePayload): RepairGuide
 
     const stepTools = extractToolsFromText(combined);
     const total = Math.max(1, rawSteps.length - 1);
+    const refPhoto = s.media?.data?.[0]?.medium || s.media?.data?.[0]?.standard;
 
     return {
       id: stepId,
@@ -107,6 +118,7 @@ export function parseIFixitJsonPayload(payload: IFixitGuidePayload): RepairGuide
       sourceRef: payload.url
         ? { label: `iFixit #${payload.guideid ?? ''} Step ${idx + 1}`, url: payload.url }
         : undefined,
+      referenceImageUrl: refPhoto,
     };
   });
 

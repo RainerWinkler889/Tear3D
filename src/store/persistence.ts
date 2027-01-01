@@ -57,10 +57,26 @@ export async function loadAllGuides(): Promise<RepairGuide[]> {
     }
   }
 
-  // Always guarantee the seed Old 3DS XL (SPR-001) guide exists on first boot
-  if (!guides.some((g) => g.id === SEED_SPR001_LOWER_LCD_GUIDE.id)) {
+  // Always guarantee the seed Old 3DS XL (SPR-001) guide exists and stays upgraded to the latest schema revision
+  const seedIdx = guides.findIndex((g) => g.id === SEED_SPR001_LOWER_LCD_GUIDE.id);
+  if (seedIdx < 0) {
     guides = [SEED_SPR001_LOWER_LCD_GUIDE, ...guides];
     await saveGuide(SEED_SPR001_LOWER_LCD_GUIDE);
+  } else {
+    const existing = guides[seedIdx];
+    const needsUpgrade =
+      !existing.parts.some((p) => typeof p.removedAtStep === 'number') ||
+      !existing.steps.some((s) => Boolean(s.referenceImageUrl)) ||
+      (SEED_SPR001_LOWER_LCD_GUIDE.updatedAt &&
+        (!existing.updatedAt || existing.updatedAt < SEED_SPR001_LOWER_LCD_GUIDE.updatedAt));
+    if (needsUpgrade) {
+      const upgraded: RepairGuide = {
+        ...SEED_SPR001_LOWER_LCD_GUIDE,
+        customMesh: existing.customMesh,
+      };
+      guides[seedIdx] = upgraded;
+      await saveGuide(upgraded);
+    }
   }
 
   return guides;

@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Cable,
+  Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Info,
   Pencil,
@@ -19,10 +22,17 @@ import {
   RibbonStatus,
   ScrewStatus,
 } from '../types/repair';
+import {
+  Locale,
+  translateLatchSide,
+  translateWarningCategory,
+  UI_STRINGS,
+} from '../i18n/translations';
 
 interface InspectorPanelProps {
   guide: RepairGuide;
   activeStep: RepairStep;
+  locale: Locale;
   displayPosition: number;
   totalSteps: number;
   reassemblyMode: boolean;
@@ -43,6 +53,7 @@ interface InspectorPanelProps {
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   guide,
   activeStep,
+  locale,
   displayPosition,
   totalSteps,
   reassemblyMode,
@@ -59,6 +70,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onFocusScrew,
   onToggleEditMode,
 }) => {
+  const t = UI_STRINGS[locale];
+  const [photoExpanded, setPhotoExpanded] = useState<boolean>(true);
+  const [photoFailed, setPhotoFailed] = useState<boolean>(false);
+
+  // Reset error flag whenever the step's reference photo URL changes
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [activeStep.referenceImageUrl, activeStep.id]);
+
   const stepScrewSet = useMemo(() => new Set(activeStep.screwIds ?? []), [activeStep]);
   const stepRibbonSet = useMemo(() => new Set(activeStep.ribbonIds ?? []), [activeStep]);
 
@@ -81,22 +101,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const reinstalledScrewCount = guide.screws.filter((s) => screwStates[s.id] === 'reinstalled').length;
   const reconnectedRibbonCount = ribbonParts.filter((r) => ribbonStates[r.id] === 'reconnected').length;
 
+  const ribbonStatusLabel = (st: RibbonStatus) => {
+    if (st === 'disconnected') return t.ribbonDisconnected;
+    if (st === 'reconnected') return t.ribbonReconnected;
+    return t.ribbonConnected;
+  };
+
+  const screwStatusLabel = (st: ScrewStatus) => {
+    if (st === 'removed') return t.statusRemovedShort;
+    if (st === 'reinstalled') return t.statusReinstalled;
+    return t.statusInstalled;
+  };
+
   return (
     <aside className="inspector">
       {/* Header & Navigation */}
       <div className="inspector-header">
         <div className="step-kicker-row">
           <span className={`step-badge ${reassemblyMode ? 'reassembly' : ''}`}>
-            {reassemblyMode ? 'REASSEMBLY' : 'TEARDOWN'} · STEP {displayPosition + 1} / {totalSteps}
+            {reassemblyMode ? t.modeReassembly : t.modeTeardown} · {t.stepWord} {displayPosition + 1} / {totalSteps}
           </span>
           <button
             type="button"
             className={`edit-toggle-btn ${editMode ? 'active' : ''}`}
             onClick={onToggleEditMode}
-            title="Toggle Hotspot & Step Editor"
+            title={t.editStepTitle}
           >
             <Pencil size={12} />
-            {editMode ? 'Close Editor' : 'Edit Step'}
+            {editMode ? t.closeEditor : t.editStep}
           </button>
         </div>
 
@@ -106,16 +138,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <div className="step-nav-row">
           <button type="button" className="btn-secondary" onClick={onPrev} disabled={displayPosition === 0}>
             <ChevronLeft size={15} />
-            Prev
+            {t.prevStep}
           </button>
-          <span className="nav-kbd-hint">← / → keys</span>
+          <span className="nav-kbd-hint">{t.navKeysHint}</span>
           <button
             type="button"
             className="btn-primary"
             onClick={onNext}
             disabled={displayPosition >= totalSteps - 1}
           >
-            Next
+            {t.nextStep}
             <ChevronRight size={15} />
           </button>
         </div>
@@ -123,6 +155,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
       {/* Scrollable Body */}
       <div className="inspector-scroll">
+        {/* Optional Collapsible Real Hardware Reference Photo (gracefully hidden if offline/unavailable) */}
+        {activeStep.referenceImageUrl && !photoFailed && (
+          <section className="panel-section ref-photo-card">
+            <button
+              type="button"
+              className="ref-photo-toggle"
+              onClick={() => setPhotoExpanded((v) => !v)}
+              aria-expanded={photoExpanded}
+            >
+              <span className="section-title">
+                <Camera size={13} />
+                <span>{t.referencePhotoTitle}</span>
+              </span>
+              <span className="ref-photo-chevron">
+                {photoExpanded ? t.referencePhotoHide : t.referencePhotoShow}
+                {photoExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </span>
+            </button>
+            {photoExpanded && (
+              <div className="ref-photo-body">
+                <img
+                  src={activeStep.referenceImageUrl}
+                  alt={activeStep.title}
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  onError={() => setPhotoFailed(true)}
+                />
+                <div className="ref-photo-caption">{t.referencePhotoCaption}</div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Warnings / Caution Callouts */}
         {activeStep.warnings.length > 0 && (
           <section className="panel-section">
@@ -138,7 +203,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   )}
                 </div>
                 <div>
-                  <div className="callout-label">{w.category.replace('-', ' ').toUpperCase()}</div>
+                  <div className="callout-label">{translateWarningCategory(w.category, locale)}</div>
                   <div className="callout-text">{w.message}</div>
                 </div>
               </div>
@@ -151,7 +216,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <section className="panel-section reassembly-card">
             <div className="section-title">
               <CheckCircle2 size={14} />
-              <span>Reassembly Verification</span>
+              <span>{t.reassemblyVerification}</span>
             </div>
             {activeStep.reassemblyNotes && activeStep.reassemblyNotes.length > 0 ? (
               <ul className="instruction-list">
@@ -160,9 +225,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ))}
               </ul>
             ) : (
-              <p className="muted-copy">
-                Reverse the teardown steps below, confirm ribbon seating, and check off reinstalled screws on the magnetic mat.
-              </p>
+              <p className="muted-copy">{t.reassemblyDefaultCopy}</p>
             )}
           </section>
         )}
@@ -170,7 +233,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {/* Instructions */}
         <section className="panel-section">
           <div className="section-title">
-            <span>{reassemblyMode ? 'Original Teardown Reference' : 'Step Instructions'}</span>
+            <span>{reassemblyMode ? t.originalTeardownRef : t.stepInstructions}</span>
           </div>
           <ol className="instruction-list">
             {activeStep.instructions.map((line, i) => (
@@ -184,7 +247,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <section className="panel-section">
             <div className="section-title">
               <Wrench size={13} />
-              <span>Required Tools</span>
+              <span>{t.requiredTools}</span>
             </div>
             <div className="chip-wrap">
               {activeStep.tools.map((tool) => (
@@ -200,7 +263,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeStep.targetIds.length > 0 && (
           <section className="panel-section">
             <div className="section-title">
-              <span>Focus Components (Click to Inspect)</span>
+              <span>{t.focusComponents}</span>
             </div>
             <div className="chip-wrap">
               {activeStep.targetIds.map((id) => {
@@ -227,13 +290,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <section className="panel-section screw-mat">
             <div className="section-title-row">
               <div className="section-title">
-                <span>Magnetic Screw Mat</span>
+                <span>{t.magneticScrewMat}</span>
               </div>
               <div className="mat-stats">
                 <span className="mono">
                   {reassemblyMode
-                    ? `${reinstalledScrewCount}/${guide.screws.length} in`
-                    : `${removedScrewCount}/${guide.screws.length} out`}
+                    ? `${reinstalledScrewCount}/${guide.screws.length} ${t.screwsIn}`
+                    : `${removedScrewCount}/${guide.screws.length} ${t.screwsOut}`}
                 </span>
                 {activeStep.screwIds && activeStep.screwIds.length > 0 && (
                   <button
@@ -241,13 +304,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="mini-btn"
                     onClick={() => onMarkStepScrews(activeStep.screwIds ?? [])}
                   >
-                    {reassemblyMode ? 'Reinstall Step' : 'Remove Step'}
+                    {reassemblyMode ? t.reinstallStepScrews : t.removeStepScrews}
                   </button>
                 )}
                 <button
                   type="button"
                   className="icon-btn"
-                  title="Reset screw mat"
+                  title={t.resetScrewMatTitle}
                   onClick={onResetMat}
                 >
                   <RotateCcw size={12} />
@@ -277,7 +340,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             onToggleScrew(s.id);
                             onFocusScrew(s.id);
                           }}
-                          title={`${s.label} (${s.lengthMm} mm ${s.driver}) — Status: ${status}. Click to toggle.${s.notes ? ` Note: ${s.notes}` : ''}`}
+                          title={`${s.label} (${s.lengthMm} mm ${s.driver}) — ${screwStatusLabel(status)}${s.notes ? ` · ${s.notes}` : ''}`}
                         >
                           <span className="screw-head" />
                           <span className="screw-code">{s.label}</span>
@@ -289,9 +352,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               ))}
             </div>
             <div className="mat-legend">
-              <span><i className="leg-dot installed" /> Installed</span>
-              <span><i className="leg-dot removed" /> On Mat (Out)</span>
-              <span><i className="leg-dot reinstalled" /> Reinstalled</span>
+              <span>
+                <i className="leg-dot installed" /> {t.statusInstalled}
+              </span>
+              <span>
+                <i className="leg-dot removed" /> {t.statusRemoved}
+              </span>
+              <span>
+                <i className="leg-dot reinstalled" /> {t.statusReinstalled}
+              </span>
             </div>
           </section>
         )}
@@ -302,18 +371,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="section-title-row">
               <div className="section-title">
                 <Cable size={13} />
-                <span>Ribbon &amp; ZIF Checklist</span>
+                <span>{t.ribbonChecklist}</span>
               </div>
               <span className="mono muted">
                 {reassemblyMode
-                  ? `${reconnectedRibbonCount}/${ribbonParts.length} locked`
-                  : `${ribbonParts.filter((r) => ribbonStates[r.id] === 'disconnected').length}/${ribbonParts.length} free`}
+                  ? `${reconnectedRibbonCount}/${ribbonParts.length} ${t.ribbonsLocked}`
+                  : `${ribbonParts.filter((r) => ribbonStates[r.id] === 'disconnected').length}/${ribbonParts.length} ${t.ribbonsFree}`}
               </span>
             </div>
             <div className="ribbon-checklist">
               {ribbonParts.map((r) => {
                 const st = ribbonStates[r.id] ?? 'connected';
                 const highlight = stepRibbonSet.has(r.id);
+                const latchLabel = translateLatchSide(r.latchSide, locale);
                 return (
                   <button
                     key={r.id}
@@ -324,9 +394,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       onFocusPart(r.id);
                     }}
                   >
-                    <span className="ribbon-state-pill">{st}</span>
+                    <span className="ribbon-state-pill">{ribbonStatusLabel(st)}</span>
                     <span className="ribbon-name">{r.name}</span>
-                    {r.latchSide && <span className="latch-tag">{r.latchSide}</span>}
+                    {latchLabel && <span className="latch-tag">{latchLabel}</span>}
                   </button>
                 );
               })}
@@ -337,17 +407,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {/* Reference & Source Links */}
         <section className="panel-section">
           <div className="section-title">
-            <span>Reference Sources</span>
+            <span>{t.referenceSources}</span>
           </div>
           {activeStep.sourceRef && (
             <div className="source-item active-ref">
               {activeStep.sourceRef.url ? (
                 <a href={activeStep.sourceRef.url} target="_blank" rel="noreferrer">
                   <ExternalLink size={12} />
-                  <span>Step Source: {activeStep.sourceRef.label}</span>
+                  <span>
+                    {t.stepSourcePrefix}: {activeStep.sourceRef.label}
+                  </span>
                 </a>
               ) : (
-                <span>Step Source: {activeStep.sourceRef.label}</span>
+                <span>
+                  {t.stepSourcePrefix}: {activeStep.sourceRef.label}
+                </span>
               )}
             </div>
           )}

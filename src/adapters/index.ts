@@ -203,6 +203,8 @@ export function extractScrewsForStep(
       group: `${lengthMm} mm Step ${stepIndex + 1} (${driver})`,
       driver,
       lengthMm,
+      removedAtStep: stepIndex + 1,
+      liftVector: [0, 0.9, 0],
       color,
       position: [Number(rx.toFixed(2)), 1.35 - stepIndex * 0.08, Number(rz.toFixed(2))],
       explodedOffset: [0, Math.max(0.8, 3.6 - stepIndex * 0.35), 0],
@@ -235,6 +237,8 @@ export function normalizeImportedGuide(raw: Partial<RepairGuide>): RepairGuide {
           tools: s.tools ?? [],
           warnings: s.warnings ?? [],
           sourceRef: s.sourceRef,
+          referenceImageUrl: s.referenceImageUrl,
+          isolatedBenchView: s.isolatedBenchView,
         }))
       : [
           {

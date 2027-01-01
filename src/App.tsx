@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Layers } from 'lucide-react';
 import {
   GuideProgress,
   HotspotPin,
@@ -17,6 +18,13 @@ import {
   saveGuide,
   saveProgress,
 } from './store/persistence';
+import {
+  loadSavedLocale,
+  Locale,
+  localizeGuide,
+  saveLocale,
+  UI_STRINGS,
+} from './i18n/translations';
 import { Sidebar } from './components/Sidebar';
 import { SelectedObject, Viewport3D } from './components/Viewport3D';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -25,19 +33,30 @@ import { ImportModal } from './components/ImportModal';
 import { StepEditorDrawer } from './components/StepEditorDrawer';
 
 export const App: React.FC = () => {
+  const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
   const [guides, setGuides] = useState<RepairGuide[]>([SEED_SPR001_LOWER_LCD_GUIDE]);
   const [activeGuideId, setActiveGuideId] = useState<string>(SEED_SPR001_LOWER_LCD_GUIDE.id);
-  const [storageLabel, setStorageLabel] = useState<string>('Initializing local storage...');
+  const [storageLabel, setStorageLabel] = useState<string>('');
   const [displayPosition, setDisplayPosition] = useState<number>(0);
   const [reassemblyMode, setReassemblyMode] = useState<boolean>(false);
   const [explosion, setExplosion] = useState<number>(SEED_SPR001_LOWER_LCD_GUIDE.steps[0].explosionFactor);
   const [xrayMode, setXrayMode] = useState<boolean>(false);
+  const [showRemovedGhost, setShowRemovedGhost] = useState<boolean>(false);
+  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [autoFocus, setAutoFocus] = useState<boolean>(true);
   const [editMode, setEditMode] = useState<boolean>(false);
   const [importOpen, setImportOpen] = useState<boolean>(false);
   const [selected, setSelected] = useState<SelectedObject | null>(null);
-  const [cameraNonce, setCameraNonce] = useState<number>(0);
+  const [cameraResetNonce, setCameraResetNonce] = useState<number>(0);
   const [screwStates, setScrewStates] = useState<Record<string, ScrewStatus>>({});
   const [ribbonStates, setRibbonStates] = useState<Record<string, RibbonStatus>>({});
+
+  const t = UI_STRINGS[locale];
+
+  const handleSetLocale = useCallback((next: Locale) => {
+    setLocale(next);
+    saveLocale(next);
+  }, []);
 
   // Initial load from local SQLite / JSON storage
   useEffect(() => {
@@ -63,9 +82,19 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const activeGuide = useMemo(
+  const localizedGuides = useMemo(
+    () => guides.map((g) => localizeGuide(g, locale)),
+    [guides, locale]
+  );
+
+  const rawActiveGuide = useMemo(
     () => guides.find((g) => g.id === activeGuideId) ?? guides[0] ?? SEED_SPR001_LOWER_LCD_GUIDE,
     [guides, activeGuideId]
+  );
+
+  const activeGuide = useMemo(
+    () => localizeGuide(rawActiveGuide, locale),
+    [rawActiveGuide, locale]
   );
 
   // Ordered steps: forward for teardown, reversed for reassembly mode
@@ -77,8 +106,9 @@ export const App: React.FC = () => {
   const safePosition = Math.min(displayPosition, Math.max(0, orderedSteps.length - 1));
   const activeStep = orderedSteps[safePosition] ?? activeGuide.steps[0];
 
-  // Sync explosion factor when switching step
+  // Clear stale part selection & sync explosion factor whenever switching step or guide
   useEffect(() => {
+    setSelected(null);
     if (activeStep) {
       setExplosion(activeStep.explosionFactor);
     }
@@ -105,7 +135,7 @@ export const App: React.FC = () => {
     setReassemblyMode(prog.reassemblyMode);
     setScrewStates(prog.screwStates);
     setRibbonStates(prog.ribbonStates);
-    setCameraNonce((n) => n + 1);
+    setCameraResetNonce((n) => n + 1);
   }, []);
 
   const goPrev = useCallback(() => {
@@ -116,7 +146,11 @@ export const App: React.FC = () => {
     setDisplayPosition((p) => Math.min(orderedSteps.length - 1, p + 1));
   }, [orderedSteps.length]);
 
-  // Arrow-key step navigation (ignored while typing inside inputs/textareas/dialogs)
+  const handleResetCamera = useCallback(() => {
+    setCameraResetNonce((n) => n + 1);
+  }, []);
+
+  // Keyboard shortcuts: ArrowLeft / ArrowRight for steps, R for Reset View
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (importOpen) return;
@@ -128,11 +162,14 @@ export const App: React.FC = () => {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         goPrev();
+      } else if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        handleResetCamera();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goNext, goPrev, importOpen]);
+  }, [goNext, goPrev, handleResetCamera, importOpen]);
 
   const persistGuideUpdate = useCallback((updated: RepairGuide) => {
     setGuides((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
@@ -148,7 +185,7 @@ export const App: React.FC = () => {
     setScrewStates({});
     setRibbonStates({});
     setSelected(null);
-    setCameraNonce((n) => n + 1);
+    setCameraResetNonce((n) => n + 1);
   }, []);
 
   const handleDeleteGuide = useCallback(
@@ -225,10 +262,9 @@ export const App: React.FC = () => {
 
   const handleToggleReassembly = useCallback(() => {
     setReassemblyMode((prev) => {
-      const next = !prev;
-      // Keep the user oriented: map current position to start of reassembly or vice versa
       setDisplayPosition(0);
-      return next;
+      setSelected(null);
+      return !prev;
     });
   }, []);
 
@@ -238,7 +274,7 @@ export const App: React.FC = () => {
       if (!ext || !['glb', 'gltf', 'stl', 'obj'].includes(ext)) return;
       const objectUrl = URL.createObjectURL(file);
       const updated: RepairGuide = {
-        ...activeGuide,
+        ...rawActiveGuide,
         geometryAccuracy: 'user-mesh',
         customMesh: {
           fileName: file.name,
@@ -252,72 +288,112 @@ export const App: React.FC = () => {
       setGuides((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
       setEditMode(true);
     },
-    [activeGuide]
+    [rawActiveGuide]
   );
 
   const handleUpdateStep = useCallback(
     (stepId: string, patch: Partial<RepairStep>) => {
       const updated: RepairGuide = {
-        ...activeGuide,
-        steps: activeGuide.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)),
+        ...rawActiveGuide,
+        steps: rawActiveGuide.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)),
       };
       persistGuideUpdate(updated);
     },
-    [activeGuide, persistGuideUpdate]
+    [rawActiveGuide, persistGuideUpdate]
   );
 
   const handleAddHotspot = useCallback(
     (hs: HotspotPin) => {
       const updated: RepairGuide = {
-        ...activeGuide,
-        hotspots: [...(activeGuide.hotspots ?? []), hs],
+        ...rawActiveGuide,
+        hotspots: [...(rawActiveGuide.hotspots ?? []), hs],
       };
       persistGuideUpdate(updated);
     },
-    [activeGuide, persistGuideUpdate]
+    [rawActiveGuide, persistGuideUpdate]
   );
 
   const handleUpdateHotspot = useCallback(
     (hotspotId: string, patch: Partial<HotspotPin>) => {
       const updated: RepairGuide = {
-        ...activeGuide,
-        hotspots: (activeGuide.hotspots ?? []).map((h) => (h.id === hotspotId ? { ...h, ...patch } : h)),
+        ...rawActiveGuide,
+        hotspots: (rawActiveGuide.hotspots ?? []).map((h) => (h.id === hotspotId ? { ...h, ...patch } : h)),
       };
       persistGuideUpdate(updated);
     },
-    [activeGuide, persistGuideUpdate]
+    [rawActiveGuide, persistGuideUpdate]
   );
 
   const handleDeleteHotspot = useCallback(
     (hotspotId: string) => {
       const updated: RepairGuide = {
-        ...activeGuide,
-        hotspots: (activeGuide.hotspots ?? []).filter((h) => h.id !== hotspotId),
+        ...rawActiveGuide,
+        hotspots: (rawActiveGuide.hotspots ?? []).filter((h) => h.id !== hotspotId),
       };
       persistGuideUpdate(updated);
       if (selected?.id === hotspotId) setSelected(null);
     },
-    [activeGuide, persistGuideUpdate, selected]
+    [rawActiveGuide, persistGuideUpdate, selected]
   );
 
   const handleMovePart = useCallback(
     (partId: string, pos: Vec3) => {
       const updated: RepairGuide = {
-        ...activeGuide,
-        parts: activeGuide.parts.map((p) => (p.id === partId ? { ...p, position: pos } : p)),
+        ...rawActiveGuide,
+        parts: rawActiveGuide.parts.map((p) => (p.id === partId ? { ...p, position: pos } : p)),
       };
       persistGuideUpdate(updated);
     },
-    [activeGuide, persistGuideUpdate]
+    [rawActiveGuide, persistGuideUpdate]
   );
+
+  const displayStorageLabel =
+    !storageLabel
+      ? t.storageInitializing
+      : storageLabel === 'Local JSON (Browser Storage)'
+        ? t.storageLocalJson
+        : storageLabel;
 
   return (
     <div className="workbench-app">
+      {/* Global Top Header with Brand, Active Device & DE | EN Language Switcher */}
+      <header className="workbench-topbar">
+        <div className="topbar-left">
+          <div className="brand-mark compact">
+            <Layers size={15} />
+          </div>
+          <span className="brand-title">Tear3D</span>
+          <span className="topbar-divider" />
+          <span className="topbar-subtitle">{t.appSubtitle}</span>
+          <span className="badge badge-model">{activeGuide.device.modelId}</span>
+        </div>
+
+        <div className="topbar-right">
+          <div className="locale-switcher" role="group" aria-label="Language">
+            <button
+              type="button"
+              className={locale === 'de' ? 'active' : ''}
+              onClick={() => handleSetLocale('de')}
+            >
+              DE
+            </button>
+            <button
+              type="button"
+              className={locale === 'en' ? 'active' : ''}
+              onClick={() => handleSetLocale('en')}
+            >
+              EN
+            </button>
+          </div>
+        </div>
+      </header>
+
       <div className="workbench-main">
         <Sidebar
-          guides={guides}
+          guides={localizedGuides}
           activeGuideId={activeGuide.id}
-          storageLabel={storageLabel}
+          locale={locale}
+          storageLabel={displayStorageLabel}
           onSelectGuide={handleSelectGuide}
           onOpenImport={() => setImportOpen(true)}
           onExportGuide={handleExportGuide}
@@ -328,19 +404,26 @@ export const App: React.FC = () => {
           <Viewport3D
             guide={activeGuide}
             activeStep={activeStep}
+            locale={locale}
             explosion={explosion}
             xrayMode={xrayMode}
+            showRemovedGhost={showRemovedGhost}
+            showLabels={showLabels}
+            autoFocus={autoFocus}
             reassemblyMode={reassemblyMode}
             editMode={editMode}
             screwStates={screwStates}
             selected={selected}
-            cameraRequestNonce={cameraNonce}
+            cameraResetNonce={cameraResetNonce}
             onSelect={setSelected}
             onMoveHotspot={(id, pos) => handleUpdateHotspot(id, { position: pos })}
             onMovePart={handleMovePart}
             onExplosionChange={setExplosion}
             onToggleXray={() => setXrayMode((v) => !v)}
-            onResetCamera={() => setCameraNonce((n) => n + 1)}
+            onToggleRemovedGhost={() => setShowRemovedGhost((v) => !v)}
+            onToggleLabels={() => setShowLabels((v) => !v)}
+            onToggleAutoFocus={() => setAutoFocus((v) => !v)}
+            onResetCamera={handleResetCamera}
             onImportMeshFile={handleImportMeshFile}
           />
 
@@ -348,6 +431,7 @@ export const App: React.FC = () => {
             <StepEditorDrawer
               guide={activeGuide}
               activeStep={activeStep}
+              locale={locale}
               selected={selected}
               onUpdateStep={handleUpdateStep}
               onAddHotspot={handleAddHotspot}
@@ -363,6 +447,7 @@ export const App: React.FC = () => {
         <InspectorPanel
           guide={activeGuide}
           activeStep={activeStep}
+          locale={locale}
           displayPosition={safePosition}
           totalSteps={orderedSteps.length}
           reassemblyMode={reassemblyMode}
@@ -384,6 +469,7 @@ export const App: React.FC = () => {
       <StepScrubber
         orderedSteps={orderedSteps}
         displayPosition={safePosition}
+        locale={locale}
         reassemblyMode={reassemblyMode}
         onSelectPosition={setDisplayPosition}
         onToggleReassembly={handleToggleReassembly}
@@ -391,6 +477,7 @@ export const App: React.FC = () => {
 
       <ImportModal
         open={importOpen}
+        locale={locale}
         onClose={() => setImportOpen(false)}
         onImportGuide={handleImportGuide}
       />

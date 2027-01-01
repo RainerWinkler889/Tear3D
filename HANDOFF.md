@@ -12,42 +12,30 @@
   - `gh`: `/opt/homebrew/bin/gh` (2.106.1, logged in as `RainerWinkler889`)
 
 ## File Map
-- `schemas/repair-schema.json`: Normalized JSON Schema (`1.0.0`) for devices, schematic parts, screws, hotspots, steps, and sources.
-- `assets/models/spr001_parts.sculta`: Parametric Sculta source for 7 schematic Old 3DS XL (`SPR-001`) parts; compiled `.glb`s live here and mirrored in `public/assets/models/`.
+- `schemas/repair-schema.json`: Normalized JSON Schema (`1.0.0`) with part/screw `removedAtStep` + `liftVector`, step `referenceImageUrl` + `isolatedBenchView`.
+- `assets/models/spr001_parts.sculta`: Parametric Sculta source for 7 watertight Old 3DS XL (`SPR-001`) parts; compiled `.glb`s live here and mirrored in `public/assets/models/`.
 - `src/types/repair.ts`: TypeScript interfaces matching `repair-schema.json` plus runtime progress/tracker state.
-- `src/data/seed-spr001-lower-lcd.ts`: Seed MVP guide — Old 3DS XL (`SPR-001`, NOT New 3DS XL) Lower LCD Replacement (12 steps, 21 screws, 9 ribbons/ZIFs, 4 hotspots).
-- `src/store/persistence.ts`: Tauri IPC bridge (`list_guides`, `save_guide`, `delete_guide`, `load_progress`, `save_progress`, `fetch_url`) with browser `localStorage`/`fetch` fallback.
-- `src/adapters/index.ts`: Normalization helpers, default schematic parts, regex tool/screw/warning extractors.
-- `src/adapters/ifixitAdapter.ts`: Live iFixit REST API v2 (`/api/2.0/guides/{id}`) importer + offline JSON/HTML paste fallback.
-- `src/adapters/genericAdapter.ts`: URL/Markdown/PDF-text importer (Repair.wiki, ConsoleMods, manuals).
-- `src/adapters/youtubeAdapter.ts`: YouTube URL + timestamp/transcript parser with deep `?t=` links.
-- `src/adapters/localLlmAdapter.ts`: Optional Ollama (`/api/chat`) / OpenAI-compatible (`/v1/chat/completions`) draft converter.
-- `src/components/Viewport3D.tsx`: Hybrid R3F scene (Sculta `.glb` + procedural ZIF/ribbons/screws, explosion lerp, `CameraRig`, X-Ray, custom `.glb/.gltf/.stl/.obj` loader, `TransformControls`).
-- `src/components/Sidebar.tsx`: Device/guide library, New/Import trigger, JSON export, local storage indicator.
-- `src/components/InspectorPanel.tsx`: Step instructions, cautions, tools, magnetic screw-mat tracker, ribbon checklist, sources.
-- `src/components/StepScrubber.tsx`: Bottom step timeline + Reassembly Mode toggle.
-- `src/components/StepEditorDrawer.tsx`: Edit step notes/tools, add/delete/nudge 3D hotspot pins and parts.
-- `src/components/ImportModal.tsx`: Native `<dialog>` multi-source import modal (iFixit, URL/MD/PDF, YouTube, Local LLM, JSON).
-- `src/App.tsx`: Root state orchestration, step reversal in Reassembly Mode, `ArrowLeft`/`ArrowRight` shortcuts.
-- `src/styles/workbench.css`: Dark electronics-workbench theme & layout.
-- `src-tauri/src/lib.rs`: SQLite init (`app_data_dir()/tear3d.sqlite3`, tables `guides` & `progress`) + `fetch_url` (`ureq`, 20s timeout, GET/POST).
-- `src-tauri/tauri.conf.json`: Tauri v2 window config, `csp: null`, macOS `.app` bundling, icons under `src-tauri/icons/`.
+- `src/i18n/translations.ts`: Lightweight DE/EN i18n dictionary (default `de`, persisted in `localStorage`) + `localizeGuide()`.
+- `src/data/seed-spr001-lower-lcd.ts` & `src/data/seed-spr001-de.ts`: Seed MVP guide — Old 3DS XL (`SPR-001`, NOT New 3DS XL) Lower LCD Replacement (12 steps, 21 screws, 9 ribbons/ZIFs, 4 hotspots, `removedAtStep`/`liftVector`, iFixit `#25071` `referenceImageUrl`s, full DE + EN copy).
+- `src/utils/proceduralTextures.ts`: Cached HTML5 `CanvasTexture` PBR maps (matte shell grain, `SPR-003` battery label, Nintendo `#0f4c3a` PCB traces/silkscreen/gold vias, glossy LCD glass, translucent digitizer + adhesive frame, amber Kapton flex, rubber Circle Pad disc, brushed metal).
+- `src/store/persistence.ts`: Tauri IPC bridge (`list_guides`, `save_guide`, `delete_guide`, `load_progress`, `save_progress`, `fetch_url`) with browser fallback + auto-upgrade of stale seed guides.
+- `src/adapters/`: `index.ts`, `ifixitAdapter.ts` (extracts `media.data[0].medium` → `referenceImageUrl`), `genericAdapter.ts`, `youtubeAdapter.ts`, `localLlmAdapter.ts`.
+- `src/components/Viewport3D.tsx`: Progressive disassembly (`removedAtStep < N` hidden or toggleable 6% ghost, `=== N` animated lift/unscrew + `<Edges>` outline + directional arrow), bounding-box `CameraRig` (`Auto-Focus`, safe `minDistance`, `Reset View (R)`, instant manual cancel), layered PBR sub-assemblies, offline `<Environment>` `<Lightformer>` studio + `<ContactShadows>`, current-step-only pill labels (`Labels` toggle).
+- `src/components/InspectorPanel.tsx`: Localized instructions, collapsible `Referenzfoto` card (gracefully hidden if offline), warnings, tools, magnetic screw mat, ribbon checklist, sources.
+- `src/components/{Sidebar,StepScrubber,StepEditorDrawer,ImportModal}.tsx` & `src/App.tsx`: Top header with `DE | EN` switcher, step change clears stale selection, `ArrowLeft`/`ArrowRight`/`R` shortcuts.
+- `src/styles/workbench.css`: Dark electronics-workbench theme, top bar, 3D pill badges, collapsible photo card.
+- `src-tauri/src/lib.rs` & `src-tauri/tauri.conf.json`: SQLite (`tear3d.sqlite3`), CORS-free `fetch_url` (`ureq`), macOS `.app` bundle config.
 
-## Sculta Usage, Quirks & Export Commands
-- MCP server `sculta` (`eval`/`export`) is sandboxed to `--root /Users/paulrau/Desktop/Roblox Game/IdleMinerTycoon3D`; do NOT write outside it. Use CLI `npx -y -p sculta-3d sculta` inside this repo instead.
-- CLI quirk: `--part` flag does NOT exist; without `--scene`, `sculta eval` exports only the **last assigned part**. Pipe a trailing `export_target = <part>` line to export individual parts.
-- Coordinates: Sculta is Z-up in `units("mm")` (`box`, `fillet2d`, `extrude2d`, `align(z, center, 0)`); exported `.glb` is glTF Y-up in **meters** (`x' = x, y' = z, z' = -y`). In `Viewport3D.tsx`, `meshScale: 100` maps meters → cm (1 Three.js unit = 1 cm; 156 mm width = `15.6` units).
-- Working export command (all 7 parts, watertight `WT=ok NM=0 B=0`):
+## Sculta Usage & Export Command
+- MCP `sculta` is sandboxed outside this repo; always use CLI `npx -y -p sculta-3d sculta`.
+- Coordinates: Sculta Z-up (`mm`, `+Y` = top edge: hinge, cart slot, L/R shoulders) → glTF Y-up (`m`, `x'=x, y'=z, z'=-y`); `meshScale: 100` maps meters → cm.
+- Export all 7 parts (watertight `WT=ok NM=0 B=0`):
   - `for part in spr001_battery_cover spr001_lower_shell spr001_front_frame spr001_battery spr001_motherboard spr001_lower_lcd spr001_upper_lid; do (cat assets/models/spr001_parts.sculta; echo ""; echo "export_target = ${part}") | npx -y -p sculta-3d sculta eval --strict --out "assets/models/${part}.glb"; done && cp assets/models/*.glb public/assets/models/`
 
-## Data & API Notes
-- Live iFixit REST API v2 works without auth: `https://www.ifixit.com/api/2.0/guides/25071` (Old Nintendo 3DS XL Lower LCD Replacement; 26 raw steps condensed to 12 workbench steps; prerequisites `#25068`, `#25074`, `#25078`, `#25399`).
-- Verified `SPR-001` screw counts from `#25071`: `2× 4.2 mm` captive JIS #00 (back cover), `6× 6.2 mm` PH00 (lower case, 2 under top rubber bumpers), `1× 2.3 mm` PH00 (above cart slot), `2× 7.5 mm` PH00 (Circle Pad), `10× 3.0 mm` PH00 (motherboard).
-- ZIF cautions from `#25071`: wide latches lift from **white side**, black-stripe wide ribbon lifts from **black side** (goes on upper side on reassembly), underside upper-right motherboard ribbon lifts from **white side**, IR board orientation critical, lower LCD rear Kapton insulation required.
-- `lib.rs` `fetch_url` bypasses WebView CORS for iFixit, generic URLs, and local Ollama/LM Studio endpoints; returns `{ status, body, content_type }` even on HTTP error status codes.
-
-## Known Bugs & Gaps (Next Session Priorities)
-- Removed parts stay visible: `Viewport3D.tsx` renders `removedPartIds` lifted with `opacity: 0.14` instead of hiding them (or providing a hide/ghost toggle), cluttering deeper steps.
-- Camera clips too close: `OrbitControls` (`minDistance={3.5}`) + `near: 0.1` and tight `cameraPose` distances on steps like `step_10_mb_flip_underside` / `step_12_separate_digitizer` can clip meshes or sit too close when exploded.
-- Flat orange selection look: `SchematicGlbMesh` & procedural parts tint the whole material with uniform `#f59e0b` emissive (`0.42`), washing out shading; needs crisp edge outline / rim highlight or fresnel selection pass.
-- English-only UI: All labels, HUD badges, warnings, and seed guide strings are hardcoded in English with no i18n layer.
+## Current Verified State
+- All 4 previous P0 gaps resolved & visually verified in browser (Steps 1, 2, 6, 9, 12; zero console/network errors):
+  - Progressive disassembly hides prior layers cleanly (optional 6% `Entfernte Teile` ghost toggle OFF by default); Step 12 isolates face-up LCD + rising translucent Touch Digitizer.
+  - Bounding-box camera framing (~55–65% viewport height, safe `minDistance`, `Auto-Focus` toggle, `Reset View (R)`).
+  - True PBR materials + procedural textures + `<Edges>` outlines (no solid orange wash); realistic JIS #00 screws & amber Kapton ZIF cables.
+  - German default UI + instant `DE | EN` top-header toggle + collapsible iFixit `#25071` `Referenzfoto` preview card.
+- Next optional ideas: code-split Three.js bundle chunk, add more seeded consoles (Switch Lite / Steam Deck), or interactive ZIF click-to-toggle in 3D.
